@@ -12,6 +12,7 @@ typedef enum {
     TOKEN_BOOLEAN,
     TOKEN_PITCH,
     TOKEN_INTERVAL_UNIT,
+    TOKEN_CHAR,
 
     TOKEN_STRING_START,
     TOKEN_STRING_TEXT,
@@ -80,7 +81,8 @@ typedef enum {
     LEX_ERROR_UNTERMINATED_BLOCK_COMMENT,
     LEX_ERROR_INVALID_NEWLINE,
     LEX_ERROR_UNTERMINATED_INTERPOLATION,
-    LEX_ERROR_CONTEXT_LIMIT
+    LEX_ERROR_CONTEXT_LIMIT,
+    LEX_ERROR_INVALID_CHAR 
 } LexicalErrorCode;
 
 typedef struct {
@@ -148,6 +150,7 @@ Token get_next_token(Lexer *lexer);
 Token read_operator_or_delimiter(Lexer *lexer);
 Token read_number(Lexer *lexer);
 Token read_string_content(Lexer *lexer);
+Token read_char_literal(Lexer *lexer);
 
 int read_comment(Lexer *lexer, Token *token);
 

@@ -112,6 +112,10 @@ size_t print_escaped_lexeme(const char *lexeme, int length) {
 
 // Print one token with lexeme first and token type second.
 void print_token(Token token) {
+
+    if (token.type == TOKEN_NEWLINE) {
+        return;
+    }
     if (token.type == TOKEN_ERROR) {
         printf(RED);
     } else {
@@ -231,7 +235,7 @@ int main(int argc, char *argv[]) {
     do {
         token = get_next_token(&lexer);
 
-        if (token.type != TOKEN_EOF) {
+        if (token.type != TOKEN_EOF && token.type != TOKEN_NEWLINE) {
             print_token(token);
             token_count++;
 
