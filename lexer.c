@@ -8,12 +8,13 @@ const char* token_type_name(TokenType type) {
         case TOKEN_KEYWORD: return "KEYWORD";
         case TOKEN_TYPE: return "TYPE";
         case TOKEN_IDENTIFIER: return "IDENTIFIER";
-        case TOKEN_INTEGER: return "INTEGER";
-        case TOKEN_FLOAT: return "FLOAT";
-        case TOKEN_BOOLEAN: return "BOOLEAN";
-        case TOKEN_PITCH: return "PITCH";
-        case TOKEN_INTERVAL_UNIT: return "INTERVAL_UNIT";
-
+        case TOKEN_INTEGER: return "INT_LIT";
+        case TOKEN_FLOAT: return "FLOAT_LIT";
+        case TOKEN_BOOLEAN: return "BOOL_LIT";
+        case TOKEN_CHAR: return "CHAR_LIT";
+        case TOKEN_PITCH: return "PITCH_RW";
+        case TOKEN_INTERVAL_UNIT: return "UNIT_RW";
+        
         case TOKEN_STRING_START: return "STRING_START";
         case TOKEN_STRING_TEXT: return "STRING_TEXT";
         case TOKEN_INTERPOLATION_START: return "INTERPOLATION_START";
@@ -102,6 +103,9 @@ const char *lexical_error_message(LexicalErrorCode code) {
         case LEX_ERROR_CONTEXT_LIMIT:
             return "Maximum nested string/interpolation depth exceeded.";
 
+        case LEX_ERROR_INVALID_CHAR:
+            return "Malformed character literal.";
+
         default:
             return "Unknown lexical error.";
     }
@@ -137,6 +141,9 @@ const char *lexical_error_suggestion(LexicalErrorCode code) {
         case LEX_ERROR_CONTEXT_LIMIT:
             return "Reduce the nesting depth of strings and interpolations.";
 
+        case LEX_ERROR_INVALID_CHAR:
+            return "Use exactly one character between single quotes, such as 'a' or '\\n'.";
+        
         default:
             return "Review the source code near the reported location.";
     }
@@ -208,6 +215,7 @@ TokenType classify_identifier(const char *word, int length) {
         {"String", TOKEN_TYPE},
         {"pitch", TOKEN_TYPE},
         {"interval", TOKEN_TYPE},
+        {"char", TOKEN_TYPE},
         {"event", TOKEN_TYPE},
         {"pattern", TOKEN_TYPE},
 
@@ -727,6 +735,61 @@ Token read_string_content(Lexer *lexer) {
     );
 }
 
+// Read a character literal such as 'a' or '\n'.
+Token read_char_literal(Lexer *lexer) {
+    const char *source = lexer->source;
+    int pos = lexer->position;
+    char first = source[pos + 1];
+    int length;
+
+    // Lone quote at end of line or file.
+    if (first == '\0' || first == '\n' || first == '\r') {
+        return make_error_token(lexer, 1, LEX_ERROR_INVALID_CHAR);
+    }
+
+    // Empty character literal: ''
+    if (first == '\'') {
+        return make_error_token(lexer, 2, LEX_ERROR_INVALID_CHAR);
+    }
+
+    if (first == '\\') {
+        char escaped = source[pos + 2];
+
+        if (escaped == '\0' || escaped == '\n' || escaped == '\r') {
+            return make_error_token(lexer, 2, LEX_ERROR_INVALID_ESCAPE);
+        }
+
+        if (!(escaped == '\\' || escaped == '\'' || escaped == '"' ||
+              escaped == 'n' || escaped == 't' || escaped == 'r')) {
+            return make_error_token(lexer, 3, LEX_ERROR_INVALID_ESCAPE);
+        }
+
+        length = 3;   // ' \ x
+    } else {
+        length = 2;   // ' x
+    }
+
+    // Valid literal: closing quote is next.
+    if (source[pos + length] == '\'') {
+        return make_token(lexer, TOKEN_CHAR, length + 1);
+    }
+
+    // Multi-character or unclosed literal: consume to the closing
+    // quote or the end of the line.
+    while (source[pos + length] != '\0' &&
+           source[pos + length] != '\n' &&
+           source[pos + length] != '\r' &&
+           source[pos + length] != '\'') {
+        length++;
+    }
+
+    if (source[pos + length] == '\'') {
+        length++;
+    }
+
+    return make_error_token(lexer, length, LEX_ERROR_INVALID_CHAR);
+}
+
 // Main function for retrieving the next token.
 Token get_next_token(Lexer *lexer) {
     Token comment_token;
@@ -846,6 +909,11 @@ Token get_next_token(Lexer *lexer) {
         }
 
         return token;
+    }
+
+    // Character literals.
+    if (current == '\'') {
+        return read_char_literal(lexer);
     }
 
     // Pitch literals.

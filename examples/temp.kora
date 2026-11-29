@@ -1,0 +1,6 @@
+char c = 'a';
+char n = '\n';
+char bad = 'ab';
+char e = '';
+pitch p = C4;
+interval i = 3 st;
