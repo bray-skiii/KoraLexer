@@ -1,0 +1,7 @@
+~~ Expected error: Line 4, Column 5, Error code: SYN011
+fn main() {
+    print("start")
+    else {
+        print("orphan else")
+    }
+}

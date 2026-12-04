@@ -1,0 +1,4 @@
+~~ Expected error: Line 3, Column 27, Error code: SYN013
+fn main() {
+    let msg = "Hello {name"
+}

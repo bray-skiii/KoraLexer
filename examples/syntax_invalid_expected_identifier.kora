@@ -1,0 +1,4 @@
+~~ Expected error: Line 3, Column 9, Error code: SYN007
+fn main() {
+    let 123 = 10
+}

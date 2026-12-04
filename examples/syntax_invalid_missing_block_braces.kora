@@ -1,0 +1,5 @@
+~~ Expected error: Line 4, Column 5, Error code: SYN012
+fn main() {
+    while (true)
+    print("missing braces")
+}

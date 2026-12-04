@@ -1,136 +1,148 @@
-# Kora Lexical Analyzer
+# Kora Lexical & Syntax Analyzer
 
-A hand-coded lexical analyzer (lexer) implementation for **Kora**, a domain-specific programming language designed primarily for musicians and composers to create music through code.
+A complete, hand-coded lexical and syntax analyzer for **Kora**, a custom domain-specific programming language designed for musicians and composers to create music through code.
 
-The lexer reads Kora source code character by character and converts meaningful sequences called **lexemes** into tokens that can be processed by the next stage of the compiler.
+The project features a high-performance C core engine (`koracore.dll`), an enhanced command-line interface (`kora.exe`), and a modern desktop application built with PySide6.
 
-## Project Overview
+---
 
-The Kora Lexical Analyzer identifies and classifies elements of Kora source code, including keywords, identifiers, literals, operators, delimiters, strings, and comments.
+## Architecture Overview
 
-It also detects invalid lexical elements and provides diagnostic information to help developers identify and correct errors.
+- **Core Engine (C11, standard library only)**:
+  - `lexer.h` / `lexer.c`: Hand-coded scanner producing token slices and reporting lexical diagnostics.
+  - `parser.h` / `parser.c`: Hand-coded recursive-descent parser with Pratt precedence climbing for expressions and panic-mode error recovery.
+  - `api.h` / `api.c`: Reentrant, non-global flat C API exposing `lex_source()`, `parse_source()`, `free_token_list()`, and `free_parse_result()`.
+- **Desktop Application (PySide6 + ctypes)**:
+  - `app.py`: Minimalist light-theme desktop UI with a Homepage, Lexical Analyzer screen (code editor + line numbers + token table), and Syntax Analyzer screen (code editor + line numbers + interactive diagnostics panel with jump-to-line and exact span highlighting).
+- **CLI**:
+  - `kora.exe`: Supports both lexical analysis (default) and syntax analysis (`--parse` / `-p`).
 
-## Current Features
-
-### Token Recognition
-- Recognition of 38 reserved lexemes
-- Identifier recognition
-- Integer and floating-point literal recognition
-- Boolean literal recognition
-- Pitch literal recognition
-- Interval-unit recognition
-- Operator and delimiter recognition
-- Newline recognition
-
-### Strings and Comments
-- String literal recognition
-- Seven supported string escape sequences
-- String interpolation
-- Nested string and interpolation contexts
-- Single-line comments (`~~`)
-- Multi-line comments (`~* ... *~`)
-
-### Lexical Error Handling and Reporting
-- Unexpected character detection
-- Malformed numeric literal detection
-- Malformed pitch literal detection
-- Invalid string escape detection
-- Unterminated string detection
-- Unterminated interpolation detection
-- Unterminated block comment detection
-- Invalid standalone carriage return detection
-- Maximum nested context-depth detection
-- Error descriptions and source locations
-- Rule-based correction suggestions
-- Continued scanning after recoverable lexical errors
-
-## Project Structure
-
-```text
-KoraLexer/
-│
-├── main.c
-├── lexer.c
-├── lexer.h
-│
-├── examples/
-│   ├── 01_keywords_types.kora
-│   ├── 02_literals.kora
-│   ├── 03_operators.kora
-│   ├── 04_delimiters.kora
-│   ├── 05_comments.kora
-│   ├── 06_strings.kora
-│   ├── 07_interpolation.kora
-│   ├── 08_combined_program.kora
-│   ├── 09_invalid_inputs.kora
-│   ├── 10_newlines.kora
-│   ├── kora-example.kora
-│   ├── test_error-detection.kora
-│   └── test_features.kora
-│
-├── tests/
-│   └── lexer_tests.c
-│
-├── docs/
-│   ├── Kora-Lexical-Audit.md
-│   ├── Kora-Lexical-Spec-v1.0.md
-│   ├── lexer-design.md
-│   └── README.md
-│
-├── .vscode/
-│   └── launch.json
-│
-├── README.md
-└── .gitignore
-```
+---
 
 ## Requirements
 
-- GCC Compiler
-- C compiler supporting the C11 standard
-- Visual Studio Code (recommended)
-- Git
+- **C Compiler**: GCC supporting C11 (e.g. MSYS2 UCRT64 / MinGW-w64)
+- **Python**: Python 3.10+ with `PySide6` installed (`pip install PySide6`)
 
-## Compilation and Execution
+---
 
-Compile the program using GCC:
+## Compilation
 
-```powershell
-gcc -Wall -Wextra -std=c11 main.c lexer.c -o kora.exe
-```
-
-Run a Kora source file:
+### 1. Build the Shared Library (`koracore.dll`)
 
 ```powershell
-.\kora.exe examples\test_features.kora
+gcc -Wall -Wextra -std=c11 -shared -DKORA_BUILD_DLL lexer.c parser.c api.c -o koracore.dll
 ```
 
-Run the lexical error demonstration:
+### 2. Build the CLI Executable (`kora.exe`)
 
 ```powershell
-.\kora.exe examples\test_error-detection.kora
+gcc -Wall -Wextra -std=c11 main.c lexer.c parser.c -o kora.exe
 ```
 
-The program accepts one `.kora` source file at a time.
+---
 
-## Running Automated Tests
+## Running the CLI (`kora.exe`)
 
-The project includes an automated regression test suite covering token recognition, lexical boundaries, string handling, interpolation, comments, newline behavior, and lexical error recovery.
+### Lexical Analysis (Default)
 
-Compile the test suite:
+```powershell
+.\kora.exe examples\01_keywords_types.kora
+```
+
+Displays the token stream table with columns `LEXEME` and `TOKEN TYPE`, followed by the lexical analysis summary.
+
+### Syntax Analysis (`--parse` or `-p`)
+
+```powershell
+.\kora.exe --parse examples\blueprint.kora
+```
+
+Parses the file, validates syntax, displays AST node counts, and reports detailed diagnostics with line number, column, span, description, and concrete suggestions:
+
+```text
+============================================================
+                   KORA SYNTAX ANALYZER                     
+============================================================
+Processing File: examples/syntax_invalid_missing_semicolon.kora
+
+Syntax analysis encountered 1 error(s):
+
+  SYNTAX ERROR [SYN001]
+  Description : Expected ';' after statement, found 'let'.
+  Location    : Line 4, Column 15 (span 3)
+  Expected    : ';'
+  Found       : let
+  Suggestion  : Add ';' at the end of line 4.
+
+------------------------------------------------------------
+
+SYNTAX ANALYSIS SUMMARY
+Total AST nodes : 12
+Total errors    : 1
+Syntax analysis completed with errors.
+============================================================
+```
+
+---
+
+## Running the Desktop Application (PySide6)
+
+Start the desktop UI:
+
+```powershell
+python app.py
+```
+
+### Features:
+1. **Homepage**: Clean entry screen with large buttons for **Lexical Analyzer** and **Syntax Analyzer**.
+2. **Lexical Screen**:
+   - Code editor with line numbers.
+   - Live token table with columns: `Line | Column | Lexeme | Token Type`.
+   - Error rows highlighted in red.
+   - Summary bar reporting total tokens and lexical errors.
+   - Buttons: **Back**, **Open File (.kora)**, **Examples Dropdown**, **Analyze (F5)**, and **Clear**.
+3. **Syntax Screen**:
+   - Code editor with line numbers.
+   - Status banner: Green (`No syntax errors found. Syntax OK.`) or Red (`N errors found`).
+   - Results panel listing all diagnostics (`Line X, Col Y - [Code] message\n  Fix: suggestion`).
+   - **Click-to-jump**: Clicking any error instantly jumps the editor cursor to that line and highlights the exact offending code span in soft red.
+   - Buttons: **Back**, **Open File (.kora)**, **Examples Dropdown**, **Analyze (F5)**, and **Clear**.
+
+---
+
+## Automated Test Suites
+
+### 1. Parser Automated Tests (`tests/parser_tests.c`)
+
+Covers 15 valid example programs (including the full language blueprint), 14 invalid programs covering all error categories, Pratt precedence rules, multiple-error panic-mode recovery, and the flat C API:
+
+```powershell
+gcc -Wall -Wextra -std=c11 tests/parser_tests.c lexer.c parser.c api.c -o tests/parser_tests.exe
+.\tests\parser_tests.exe
+```
+
+Expected output:
+```text
+============================================================
+TEST SUMMARY
+Checks run    : 40
+Checks passed : 40
+Checks failed : 0
+All parser tests completed successfully!
+============================================================
+```
+
+### 2. Lexer Automated Tests (`tests/lexer_tests.c`)
+
+Existing lexer regression suite containing 26 test groups and 584 checks:
 
 ```powershell
 gcc -Wall -Wextra -std=c11 tests/lexer_tests.c lexer.c -o tests/lexer_tests.exe
-```
-
-Run the tests:
-
-```powershell
 .\tests\lexer_tests.exe
 ```
 
-The latest reported test execution produced:
-
+Expected output:
 ```text
 ========================================
 TEST SUMMARY
@@ -140,73 +152,12 @@ Checks passed: 584
 ========================================
 ```
 
-The suite currently contains 26 test groups.
-
-## Sample Input
-
-```kora
-let count = 42
-```
-
-## Sample Token Output
-
-| Lexeme | Token Type |
-|---|---|
-| `let` | KEYWORD |
-| `count` | IDENTIFIER |
-| `=` | ASSIGN |
-| `42` | INTEGER |
-
-## Lexical Error Reporting
-
-When the lexer encounters an invalid lexical element, it reports the error instead of silently ignoring it.
-
-Example input:
-
-```kora
-int score = 100 @
-```
-
-Example diagnostic:
-
-```text
-LEXICAL ERROR
-Description : Unexpected character.
-Lexeme      : '@'
-Location    : Line 1, Column 17
-Suggestion  : Remove the character or replace it with a valid Kora token.
-```
-
-Each diagnostic can contain:
-
-- **Description** – explains the detected problem.
-- **Lexeme** – identifies the invalid source sequence.
-- **Location** – indicates the line and column.
-- **Suggestion** – provides a possible correction.
-
-Suggestions are informational and do not automatically modify the source code.
+---
 
 ## Documentation
 
-The `docs/` directory contains:
-
-- **Kora Lexical Specification** – defines the expected lexical rules, reserved words, token structures, and language conventions.
-- **Kora Lexical Audit** – evaluates the current implementation against the lexical specification.
-- **Lexer Design** – explains the architecture and implementation approach of the lexical analyzer.
-- **Documentation README** – provides an overview of the project's documentation.
-
-## Development Status
-
-**Status: Core lexical features implemented; final validation and documentation are ongoing.**
-
-The lexer supports the major lexical features defined in its working specification and includes an automated regression test suite.
-
-Further development may involve additional edge-case testing, specification refinement, and alignment with future changes to the Kora language.
-
-The lexical specification remains a working document and may require final team sign-off.
-
-## Language Project
-
-Kora is a domain-specific programming language focused on music composition and scripting. This repository contains the lexical analysis component of the larger language implementation.
-
-Successful lexical analysis does not guarantee that a complete Kora program is syntactically or semantically valid. Those responsibilities belong to later compiler stages.
+- [docs/Kora-Syntax-Spec-v1.0.md](docs/Kora-Syntax-Spec-v1.0.md): Complete EBNF grammar, Pratt precedence table, string interpolation rules, 38 reserved words reference, and language assumptions.
+- [docs/parser-design.md](docs/parser-design.md): Parser architecture, Pratt expression parsing engine, panic-mode recovery strategy, and flat C API reference.
+- [docs/Kora-Lexical-Spec-v1.0.md](docs/Kora-Lexical-Spec-v1.0.md): Lexical specification.
+- [docs/lexer-design.md](docs/lexer-design.md): Lexer architecture and design.
+- [docs/Kora-Lexical-Audit.md](docs/Kora-Lexical-Audit.md): Lexer compliance audit.

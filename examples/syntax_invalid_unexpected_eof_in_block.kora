@@ -1,0 +1,3 @@
+~~ Expected error: Line 2, Column 11, Error code: SYN014
+fn main() {
+    let x = 10

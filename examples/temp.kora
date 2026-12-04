@@ -1,5 +1,5 @@
 char c = 'a'
-char bad .\kora.exe examples/temp.kora
+char bad 
 char e 
 pitch p = C4
 interval i = 3 st

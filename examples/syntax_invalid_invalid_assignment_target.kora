@@ -1,0 +1,4 @@
+~~ Expected error: Line 3, Column 7, Error code: SYN009
+fn main() {
+    x + 1 = 10
+}

@@ -1,0 +1,19 @@
+~~ KORA SYNTAX VALID: STRUCTS AND OBJECTS
+struct NoteItem {
+    pitch_val: pitch,
+    volume: int
+}
+
+class SongPlayer {
+    let current_note: pitch = C4
+
+    function play() {
+        let item = NoteItem { pitch_val: C4, volume: 80 }
+        print("playing")
+    }
+}
+
+class Main {
+    let player = new SongPlayer()
+    player.play()
+}

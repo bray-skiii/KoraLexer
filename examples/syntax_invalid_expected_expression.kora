@@ -1,0 +1,4 @@
+~~ Expected error: Line 4, Column 1, Error code: SYN006
+fn main() {
+    let x = 
+}

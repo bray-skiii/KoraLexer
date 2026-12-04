@@ -1,0 +1,105 @@
+~~ ===== BLUEPRINT: every feature of the language, minimal =====
+~* multi-line
+comment *~
+~~ --- 1. Globals: var-decl forms, literals, types ---
+const MAX = 127
+const LIMIT: int = 10
+let a = 42
+let ratio: float = 0.75
+let on: boolean = true
+let msg: String = "a={a}"
+let root: pitch = F#3
+let step: interval = 2 st
+let shift = 1.5 oct
+let scale: [pitch] = [C4, E4, G4]
+let nums: [int] = [3, 1, 2]
+let none: [int] = []
+auto let tag = "auto"
+auto let lead: pitch = Bb-1
+
+~~ --- 2. Structs ---
+struct Player { name: String, volume: int }
+struct Band { lead: Player, mates: [Player] }
+
+~~ --- 3. Functions: pure, typed, void, lambdas ---
+pure function twice(x: int) -> int { return x * 2 }
+pure function id0(x: int) { return }
+function addTen(x: int) -> int { return x + 10 }
+function subTen(x: int) -> int { return x - 10 }
+
+let inc = function(x) => x + 1
+let sq: function(int) -> int = function(x: int) -> int { return x * x }
+let ops: [function(int) -> int] = [twice, addTen, subTen]
+
+~~ --- 4. Statements, operators, control flow, errors ---
+function demo(n: int) -> int {
+    ~~ expressions
+    let e1 = 7 + 3 * 2 ** 2 - 10 % 4 / 2
+    let e2 = e1 >= 3 && !(e1 < 5) || false
+    let e3 = -e1 != 0 && e1 == e1 && e1 <= 99 && e1 > 0
+    let p1 = C4 + 2 st
+    let iv = G4 - C4
+
+    ~~ assignment / incdec / targets
+    let total = 0
+    total += 2; total -= 1; total *= 3; total /= 1; total %= 7
+    nums[1] = 9
+    let band = Band { lead: Player { name: "keys", volume: 90 }, mates: [] }
+    band.lead.volume = 75
+    band.lead.volume++
+    total--
+
+    ~~ conditional
+    if (n < 60) { print("slow") }
+    else if (n < 120) { print("medium") }
+    else { print("fast") }
+
+    ~~ loops + break
+    for (let i = 0; i < 3; i++) { print("i={i}") }
+    let k = 0
+    while (true) {
+        k++
+        if (k >= 3) { break }
+    }
+
+    ~~ pipeline indexing over function array
+    let r1 = ops[0 |> 1 |> 0](5)
+    let r2 = ops[0 |> if (current > 50) 1 else 2 |> 0](5)
+
+    ~~ named args, type as arg, struct field read
+    let f = convert(value=3.5, int)
+
+    ~~ errors
+    try { if (n < 0) { throw "negative" } }
+    catch (err) { print(err.kind) }
+
+    return total + r1 + r2
+}
+
+~~ --- 5. Music: verse (reusable phrase) ---
+verse Riff(root: pitch) {
+    add note(root, quarter)
+    add silence(quarter)
+    add note(pitch=root + 4 st, length=eighth)
+}
+
+~~ --- 6. Music: class with params, settings, tracks, synch ---
+class Anthem(key: pitch) {
+    tempo 100
+    volume 80
+    beat 4
+
+    track melody { add repeat(Riff(key), 2) }
+    track bass { volume 70; add repeat(Riff(key - 1 oct), 2) }
+    synch melody, bass
+}
+
+~~ --- 7. Entry class: objects, chaining, member names ---
+class Main {
+    print("start")
+    let song1 = new Anthem(C4)
+    let song2 = new Anthem(G3).tempo(90).volume(100)
+    let t = song1.tempo
+    try { song1.volume(300) } catch (err) { print(err.kind) }
+    demo(100)
+}

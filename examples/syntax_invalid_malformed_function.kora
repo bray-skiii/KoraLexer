@@ -1,0 +1,4 @@
+~~ Expected error: Line 2, Column 15, Error code: SYN010
+function test -> int {
+    return 42
+}

@@ -1,0 +1,6 @@
+~~ Expected error: Line 3, Column 16, Error code: SYN002
+fn main() {
+    if (x > 10 {
+        return
+    }
+}

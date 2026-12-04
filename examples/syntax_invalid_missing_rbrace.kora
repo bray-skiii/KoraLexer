@@ -1,0 +1,7 @@
+~~ Expected error: Line 4, Column 1, Error code: SYN004
+struct Point {
+    x: int,
+    y: int
+
+fn main() {
+}

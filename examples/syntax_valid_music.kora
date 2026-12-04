@@ -1,0 +1,20 @@
+~~ KORA SYNTAX VALID: MUSIC FEATURES
+class Symphony(tuning: pitch) {
+    tempo 120
+    volume 90
+    beat 4
+
+    track strings {
+        add note(tuning, quarter)
+        add silence(quarter)
+        add note(pitch=tuning + 4 st, length=eighth)
+        add repeat(note(tuning, quarter), 4)
+    }
+
+    track winds {
+        volume 75
+        add note(tuning + 1 oct, whole)
+    }
+
+    synch strings, winds
+}

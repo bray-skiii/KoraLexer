@@ -1,0 +1,5 @@
+~~ Expected error: Line 4, Column 5, Error code: SYN003
+fn main() {
+    let scale: [pitch] = [C4, E4, G4
+    return
+}

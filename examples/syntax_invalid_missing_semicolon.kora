@@ -1,0 +1,5 @@
+~~ Expected error: Line 4, Column 15, Error code: SYN001
+fn main() {
+    let x = 10
+    let a = 1 let b = 2
+}
