@@ -18,3 +18,7 @@ class Symphony(tuning: pitch) {
 
     synch strings, winds
 }
+
+class Main {
+    let song = new Symphony(C4)
+}

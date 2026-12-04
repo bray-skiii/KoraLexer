@@ -1,33 +1,35 @@
 ~~ KORA TEST 03: OPERATORS
 
-let a = 10
-let b = 3
+class Main {
+    let a = 10
+    let b = 3
 
-a + b
-a - b
-a * b
-a / b
-a % b
-a ** b
-a++
-a--
-a += b
-a -= b
-a *= b
-a /= b
-a %= b
+    a + b
+    a - b
+    a * b
+    a / b
+    a % b
+    a ** b
+    a++
+    a--
+    a += b
+    a -= b
+    a *= b
+    a /= b
+    a %= b
 
-a == b
-a != b
-a < b
-a > b
-a <= b
-a >= b
+    a == b
+    a != b
+    a < b
+    a > b
+    a <= b
+    a >= b
 
-true && false
-true || false
-!false
+    true && false
+    true || false
+    !false
 
-a |> b
-a -> b
-a => b
+    a |> b
+    a -> b
+    a => b
+}

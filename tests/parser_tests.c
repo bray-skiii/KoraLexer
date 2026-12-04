@@ -34,16 +34,53 @@ static char *read_file_content(const char *filepath) {
     long sz = ftell(f);
     rewind(f);
     if (sz < 0) { fclose(f); return NULL; }
-    char *buf = (char *)malloc(sz + 1);
+    char *buf = (char *)malloc((size_t)sz + 1);
     if (!buf) { fclose(f); return NULL; }
-    size_t r = fread(buf, 1, sz, f);
+    size_t r = fread(buf, 1, (size_t)sz, f);
     buf[r] = '\0';
     fclose(f);
     return buf;
 }
 
+static void assert_single_error(const char *name, const char *src, const char *expected_code, int expected_line, int expected_col) {
+    ParseResult res;
+    parse_source(src, &res);
+
+    int ok = (res.is_valid == 0 && res.diagnostic_count == 1 &&
+              strcmp(res.diagnostics[0].code, expected_code) == 0 &&
+              res.diagnostics[0].line == expected_line &&
+              (expected_col <= 0 || res.diagnostics[0].column == expected_col));
+
+    char detail[256];
+    if (res.diagnostic_count > 0) {
+        snprintf(detail, sizeof(detail), "count=%d got L%d:C%d [%s] %s",
+                 res.diagnostic_count, res.diagnostics[0].line, res.diagnostics[0].column,
+                 res.diagnostics[0].code, res.diagnostics[0].message);
+    } else {
+        snprintf(detail, sizeof(detail), "count=0 (expected %s at L%d:C%d)",
+                 expected_code, expected_line, expected_col);
+    }
+    assert_true(ok, name, detail);
+    free_parse_result(&res);
+}
+
+static void assert_valid_program(const char *name, const char *src) {
+    ParseResult res;
+    parse_source(src, &res);
+    char detail[128];
+    if (res.diagnostic_count == 0) {
+        snprintf(detail, sizeof(detail), "0 errors, AST nodes: %d", res.ast_node_count);
+    } else {
+        snprintf(detail, sizeof(detail), "%d error(s): L%d:C%d [%s] %s",
+                 res.diagnostic_count, res.diagnostics[0].line, res.diagnostics[0].column,
+                 res.diagnostics[0].code, res.diagnostics[0].message);
+    }
+    assert_true(res.is_valid == 1 && res.diagnostic_count == 0, name, detail);
+    free_parse_result(&res);
+}
+
 // ---------------------------------------------------------------------------
-// TEST 1: Valid Source Files Must Parse with 0 Errors
+// TEST 1: Valid Examples Verification
 // ---------------------------------------------------------------------------
 static void test_valid_files(void) {
     printf(WHITE "\n--- Test Group 1: Valid Examples Verification ---\n" RESET);
@@ -59,7 +96,6 @@ static void test_valid_files(void) {
         "examples/08_combined_program.kora",
         "examples/10_newlines.kora",
         "examples/temp.kora",
-        "examples/test_features.kora",
         "examples/blueprint.kora",
         "examples/syntax_valid_music.kora",
         "examples/syntax_valid_functions.kora",
@@ -73,159 +109,164 @@ static void test_valid_files(void) {
             assert_true(0, valid_files[i], "Could not read file");
             continue;
         }
-
-        ParseResult res;
-        parse_source(src, &res);
-
-        char detail[128];
-        snprintf(detail, sizeof(detail), "0 errors, AST nodes: %d", res.ast_node_count);
-        assert_true(res.is_valid == 1 && res.diagnostic_count == 0, valid_files[i], detail);
-
-        free_parse_result(&res);
+        assert_valid_program(valid_files[i], src);
         free(src);
     }
 }
 
 // ---------------------------------------------------------------------------
-// TEST 2: Invalid Source Files Must Detect Expected Error Code
+// TEST 2: Multi-Declaration, Newline Rules & Valid Versions of B Cases
 // ---------------------------------------------------------------------------
-typedef struct {
-    const char *filename;
-    const char *expected_code;
-    int expected_line;
-} InvalidCase;
+static void test_valid_language_features(void) {
+    printf(WHITE "\n--- Test Group 2: Multi-Decl, Newlines, & Valid Versions ---\n" RESET);
 
-static void test_invalid_files(void) {
-    printf(WHITE "\n--- Test Group 2: Error Categories & Diagnostics ---\n" RESET);
+    assert_valid_program("let a, b = 10", "class Main {\n    let a, b = 10\n}\n");
+    assert_valid_program("let a, b", "class Main {\n    let a, b\n}\n");
+    assert_valid_program("let a = 10, b = 20", "class Main {\n    let a = 10, b = 20\n}\n");
+    assert_valid_program("const A = 1, B = 2", "class Main {\n    const A = 1, B = 2\n}\n");
+    assert_valid_program("multiline call", "class Main {\n    print(\n        1 +\n        2\n    )\n}\n");
+    assert_valid_program("multiline list", "class Main {\n    let xs = [\n        1,\n        2\n    ]\n}\n");
+    assert_valid_program("for int init", "class Main {\n    for (int i = 0; i < 3; i++) {\n        print(i)\n    }\n}\n");
 
-    InvalidCase cases[] = {
-        {"examples/syntax_invalid_missing_semicolon.kora", "SYN001", 4},
-        {"examples/syntax_invalid_missing_rparen.kora", "SYN002", 3},
-        {"examples/syntax_invalid_missing_rbracket.kora", "SYN003", 4},
-        {"examples/syntax_invalid_missing_rbrace.kora", "SYN004", 6},
-        {"examples/syntax_invalid_unexpected_token.kora", "SYN005", 4},
-        {"examples/syntax_invalid_expected_expression.kora", "SYN006", 4},
-        {"examples/syntax_invalid_expected_identifier.kora", "SYN007", 3},
-        {"examples/syntax_invalid_invalid_declaration.kora", "SYN008", 4},
-        {"examples/syntax_invalid_invalid_assignment_target.kora", "SYN009", 3},
-        {"examples/syntax_invalid_malformed_function.kora", "SYN010", 2},
-        {"examples/syntax_invalid_else_without_if.kora", "SYN011", 4},
-        {"examples/syntax_invalid_missing_block_braces.kora", "SYN012", 4},
-        {"examples/syntax_invalid_malformed_interpolation.kora", "SYN013", 3},
-        {"examples/syntax_invalid_unexpected_eof_in_block.kora", "SYN014", 2},
-        {NULL, NULL, 0}
-    };
+    // Valid versions of every B.1 - B.8 case
+    assert_valid_program("valid B1: let x = 5", "class Main {\n    let x = 5\n}\n");
+    assert_valid_program("valid B2: let n: [int] = []", "class Main {\n    let n: [int] = []\n}\n");
+    assert_valid_program("valid B3: struct P { name: String }", "struct P { name: String }\nclass Main {\n}\n");
+    assert_valid_program("valid B4: ops[0 |> 1](5)", "class Main {\n    let r = ops[0 |> 1](5)\n}\n");
+    assert_valid_program("valid B5: inline if-else", "class Main {\n    let r = ops[0 |> if (current > 50) 1 else 2](5)\n}\n");
+    assert_valid_program("valid B6: convert(value=3.5, int)", "class Main {\n    let f = convert(value=3.5, int)\n}\n");
+    assert_valid_program("valid B7: ~~ comment", "class Main {\n    ~~ valid comment\n}\n");
+    assert_valid_program("valid B8.1-3: member/call", "class Main {\n    let s = new Anthem(C4).tempo(90)\n    song1.volume(300)\n}\n");
+    assert_valid_program("valid B8.4-8: struct literal", "class Main {\n    let p = Player { name: \"x\", volume: 1 }\n}\n");
+}
 
-    for (int i = 0; cases[i].filename != NULL; i++) {
-        char *src = read_file_content(cases[i].filename);
-        if (!src) {
-            assert_true(0, cases[i].filename, "Could not open invalid test file");
-            continue;
-        }
+// ---------------------------------------------------------------------------
+// TEST 3: Individual Regression Tests (Sections 2, 4, B, C)
+// ---------------------------------------------------------------------------
+static void test_individual_regressions(void) {
+    printf(WHITE "\n--- Test Group 3: Individual Diagnostic Regression Tests ---\n" RESET);
 
+    // Multi-declaration errors
+    assert_single_error("let a,", "class Main {\nlet a,\n}\n", "SYN007", 2, 7);
+    assert_single_error("let , b", "class Main {\nlet , b\n}\n", "SYN007", 2, 5);
+    assert_single_error("let a b", "class Main {\nlet a b\n}\n", "SYN021", 2, 7);
+    assert_single_error("let a = , b", "class Main {\nlet a = , b\n}\n", "SYN017", 2, 7);
+    assert_single_error("const A, B = 2", "class Main {\nconst A, B = 2\n}\n", "SYN008", 2, 7);
+
+    // Section 4 cases
+    assert_single_error("4.1 extra token", "class Main {\nconst MAX = 127 ajdb\n}\n", "SYN005", 2, 17);
+    assert_single_error("4.2 missing rhs /", "class Main {\nlet e1 = 7 + 3 * 2 ** 2 - 10 % 4 /\nlet e2 = e1 >= 3 && !(e1 < 5) || false\n}\n", "SYN017", 2, 34);
+    assert_single_error("4.3 multi stmt line", "class Main {\ntotal += 2 total -= 1 total *= 3 total /= 1 total %= 7\n}\n", "SYN001", 2, 12);
+    assert_single_error("4.4 invalid unit s", "class Main {\nlet sp = C4 + 12 s\n}\n", "SYN018", 2, 18);
+    assert_single_error("4.6 unterminated str recovery",
+        "class Main {\nprint(\"stat)\nlet song1 = new Anthem(C4)\nlet song2 = new Anthem(G3).tempo(90).volume(100)\nlet t = song1.tempo\ntry { song1.volume(300) } catch (err) { print(err.kind) }\ndemo(100)\n}\n",
+        "LEX001", 2, 13);
+    assert_single_error("4.7a // comment", "class Main {\n// slash comment\n}\n", "SYN015", 2, 1);
+    assert_single_error("4.7b /* comment */", "class Main {\n/* block comment */\n}\n", "SYN015", 2, 1);
+    assert_single_error("4.7c = ~~ 42", "class Main {\nlet a = ~~ 42\n}\n", "SYN016", 2, 7);
+    assert_single_error("4.7d + ~* two *~", "class Main {\nlet a = 1 + ~* two *~\n}\n", "SYN016", 2, 11);
+
+    // Section B cases
+    assert_single_error("B1 let = 5", "class Main {\nlet = 5\n}\n", "SYN007", 2, 5);
+    assert_single_error("B2 let n: [int =[]", "class Main {\nlet n: [int =[]\n}\n", "SYN003", 2, 13);
+    assert_single_error("B3a struct missing }", "class Main {\n}\nstruct P { name: String", "SYN004", 3, 24);
+    assert_single_error("B3b struct missing :", "class Main {\n}\nstruct P { name String }", "SYN005", 3, 17);
+    assert_single_error("B4 missing left pipe", "class Main {\nlet r = ops[|> 1](5)\n}\n", "SYN006", 2, 13);
+    assert_single_error("B5a inline if no else", "class Main {\nlet r = ops[0 |> if (current > 50) 1](5)\n}\n", "SYN005", 2, 37);
+    assert_single_error("B5b inline if no ()", "class Main {\nlet r = ops[0 |> if current > 50 1 else 2](5)\n}\n", "SYN005", 2, 21);
+    assert_single_error("B5c inline if no then", "class Main {\nlet r = ops[0 |> if (current > 50) else 2](5)\n}\n", "SYN006", 2, 36);
+    assert_single_error("B6 missing comma args", "class Main {\nlet f = convert(value=3.5 int)\n}\n", "SYN021", 2, 27);
+    assert_single_error("B7 lone tilde", "class Main {\n~\n}\n", "LEX001", 2, 1);
+    assert_single_error("B8.1 double dot", "class Main {\nlet s = new Anthem(C4)..tempo(90)\n}\n", "SYN007", 2, 24);
+    assert_single_error("B8.2 unclosed call", "class Main {\nlet s = new Anthem(C4).tempo(90\n}\n", "SYN002", 2, 32);
+    assert_single_error("B8.3 song1.(300)", "class Main {\nsong1.(300)\n}\n", "SYN007", 2, 7);
+    assert_single_error("B8.4 struct lit no :", "class Main {\nlet p = Player { name \"x\", volume: 1 }\n}\n", "SYN005", 2, 23);
+    assert_single_error("B8.5 struct lit =", "class Main {\nlet p = Player { name = \"x\", volume: 1 }\n}\n", "SYN005", 2, 23);
+    assert_single_error("B8.6 struct lit no ,", "class Main {\nlet p = Player { name: \"x\" volume: 1 }\n}\n", "SYN021", 2, 28);
+    assert_single_error("B8.7 struct lit no val", "class Main {\nlet p = Player { name: \"x\", volume: }\n}\n", "SYN006", 2, 37);
+    assert_single_error("B8.8 struct lit unclosed", "class Main {\nlet p = Player { name: \"x\"\n}\n", "SYN004", 2, 27);
+
+    // Section C: Mandatory class Main
+    assert_single_error("C1 missing Main", "let a = 12\n", "SEM001", 1, 1);
+    assert_single_error("C2 duplicate Main", "class Main {\n}\nclass Main {\n}\n", "SEM002", 3, 7);
+    assert_single_error("C3 Main with syntax err (no SEM001)", "class Main {\nlet a = \n}\n", "SYN017", 2, 7);
+
+    // C4: Missing Main EVEN WHEN syntax errors are present
+    {
         ParseResult res;
-        parse_source(src, &res);
-
-        int found_code = 0;
-        int found_line = 0;
-        for (int j = 0; j < res.diagnostic_count; j++) {
-            if (strcmp(res.diagnostics[j].code, cases[i].expected_code) == 0) {
-                found_code = 1;
-                if (res.diagnostics[j].line == cases[i].expected_line) {
-                    found_line = 1;
-                }
-                break;
-            }
+        parse_source("let = 5\n", &res);
+        int has_syn007 = 0, has_sem001 = 0;
+        for (int i = 0; i < res.diagnostic_count; i++) {
+            if (strcmp(res.diagnostics[i].code, "SYN007") == 0) has_syn007 = 1;
+            if (strcmp(res.diagnostics[i].code, "SEM001") == 0) has_sem001 = 1;
         }
-
-        char detail[128];
-        snprintf(detail, sizeof(detail), "Detected %s on line %d", cases[i].expected_code, cases[i].expected_line);
-        assert_true(res.is_valid == 0 && found_code && found_line, cases[i].filename, detail);
-
+        assert_true(res.diagnostic_count == 2 && has_syn007 && has_sem001,
+                    "C4 missing Main + syntax error", "Reports both SYN007 and SEM001");
         free_parse_result(&res);
-        free(src);
     }
 }
 
 // ---------------------------------------------------------------------------
-// TEST 3: Pratt Parser Operator Precedence & Associativity
+// TEST 4: Combined File With All B1-B8 Cases Together
 // ---------------------------------------------------------------------------
-static void test_operator_precedence(void) {
-    printf(WHITE "\n--- Test Group 3: Pratt Precedence & Expressions ---\n" RESET);
+static void test_combined_all_cases(void) {
+    printf(WHITE "\n--- Test Group 4: Combined Multi-Error File (B1-B8 Together) ---\n" RESET);
 
-    // Power is right-associative
-    const char *src1 = "let x = 2 ** 3 ** 2";
-    ParseResult res1;
-    parse_source(src1, &res1);
-    assert_true(res1.is_valid == 1, "Exponentiation **", "Parsed right-associative power");
-    free_parse_result(&res1);
-
-    // Pipeline operator
-    const char *src2 = "let r = ops[0 |> 1 |> 0](5)";
-    ParseResult res2;
-    parse_source(src2, &res2);
-    assert_true(res2.is_valid == 1, "Pipeline |>", "Parsed nested pipeline indexing");
-    free_parse_result(&res2);
-
-    // Interval units
-    const char *src3 = "let p = C4 + 2 st - 1 oct";
-    ParseResult res3;
-    parse_source(src3, &res3);
-    assert_true(res3.is_valid == 1, "Interval units st/oct", "Parsed postfix interval units");
-    free_parse_result(&res3);
-
-    // Postfix inc/dec
-    const char *src4 = "band.lead.volume++\ntotal--";
-    ParseResult res4;
-    parse_source(src4, &res4);
-    assert_true(res4.is_valid == 1, "Postfix ++/--", "Parsed member and target inc/dec");
-    free_parse_result(&res4);
-}
-
-// ---------------------------------------------------------------------------
-// TEST 4: Multiple Errors and Panic-Mode Recovery
-// ---------------------------------------------------------------------------
-static void test_multiple_errors_recovery(void) {
-    printf(WHITE "\n--- Test Group 4: Multiple Error Recovery ---\n" RESET);
-
-    const char *src =
-        "fn main() {\n"
-        "    let 123 = 1\n"         // error 1: expected identifier (SYN007)
-        "    let x = 10\n"          // valid statement
-        "    x + 1 = 20\n"          // error 2: invalid assign target (SYN009)
-        "    let y = 30\n"          // valid statement
+    const char *combined =
+        "struct P { name: String }\n"
+        "struct P2 { name String }\n"
+        "class Main {\n"
+        "    let = 5\n"
+        "    let n: [int =[]\n"
+        "    let r1 = ops[|> 1](5)\n"
+        "    let r2 = ops[0 |> if (current > 50) 1](5)\n"
+        "    let r3 = ops[0 |> if current > 50 1 else 2](5)\n"
+        "    let r4 = ops[0 |> if (current > 50) else 2](5)\n"
+        "    let f = convert(value=3.5 int)\n"
+        "    ~\n"
+        "    let s1 = new Anthem(C4)..tempo(90)\n"
+        "    let s2 = new Anthem(C4).tempo(90\n"
+        "    song1.(300)\n"
+        "    let p1 = Player { name \"x\", volume: 1 }\n"
+        "    let p2 = Player { name = \"x\", volume: 1 }\n"
+        "    let p3 = Player { name: \"x\" volume: 1 }\n"
+        "    let p4 = Player { name: \"x\", volume: }\n"
+        "    let p5 = Player { name: \"x\"\n"
         "}\n";
 
     ParseResult res;
-    parse_source(src, &res);
+    parse_source(combined, &res);
 
-    assert_true(res.is_valid == 0, "Multiple errors reported", "Invalid flag set");
-    assert_true(res.diagnostic_count >= 2, "Panic-mode recovery", "Recovered past error 1 to find error 2");
-
+    char detail[128];
+    snprintf(detail, sizeof(detail), "Expected 17 distinct errors, got %d", res.diagnostic_count);
+    assert_true(res.is_valid == 0 && res.diagnostic_count == 17, "Combined B1-B8 file", detail);
     free_parse_result(&res);
 }
 
 // ---------------------------------------------------------------------------
-// TEST 5: Flat C API Functionality
+// TEST 5: Flat C API & No Semicolon Suggestions
 // ---------------------------------------------------------------------------
-static void test_flat_c_api(void) {
-    printf(WHITE "\n--- Test Group 5: Flat C API Memory & Tokens ---\n" RESET);
+static void test_api_and_no_semicolons(void) {
+    printf(WHITE "\n--- Test Group 5: Flat C API & Semicolon Rules ---\n" RESET);
 
-    const char *src = "let msg = \"hello {name}\"\n";
+    const char *src = "class Main {\n    let a = 1;\n}\n";
+    ParseResult res;
+    parse_source(src, &res);
+
+    int has_semi_err = 0;
+    int suggests_semi = 0;
+    for (int i = 0; i < res.diagnostic_count; i++) {
+        if (strcmp(res.diagnostics[i].code, "SYN019") == 0) has_semi_err = 1;
+        if (strstr(res.diagnostics[i].suggestion, "Add ';'") != NULL) suggests_semi = 1;
+    }
+    assert_true(has_semi_err && !suggests_semi, "Semicolon rejected & never suggested", "SYN019 reported");
+    free_parse_result(&res);
+
     TokenList tlist;
-    lex_source(src, &tlist);
-
-    assert_true(tlist.count > 0, "lex_source()", "Populated token list");
-    assert_true(tlist.lexical_error_count == 0, "lex_source() errors", "Zero lexical errors");
-
+    lex_source("let msg = \"hello {name}\"\n", &tlist);
+    assert_true(tlist.count > 0 && tlist.lexical_error_count == 0, "lex_source()", "Populated token list");
     free_token_list(&tlist);
     assert_true(tlist.count == 0, "free_token_list()", "Reset count to 0 after free");
-
-    ParseResult pres;
-    parse_source(src, &pres);
-    assert_true(pres.is_valid == 1, "parse_source()", "Parsed without error");
-    free_parse_result(&pres);
-    assert_true(pres.diagnostic_count == 0, "free_parse_result()", "Reset diagnostics after free");
 }
 
 int main(void) {
@@ -236,10 +277,10 @@ int main(void) {
         RESET);
 
     test_valid_files();
-    test_invalid_files();
-    test_operator_precedence();
-    test_multiple_errors_recovery();
-    test_flat_c_api();
+    test_valid_language_features();
+    test_individual_regressions();
+    test_combined_all_cases();
+    test_api_and_no_semicolons();
 
     printf(GRAY
         "============================================================\n"

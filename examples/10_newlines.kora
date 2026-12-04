@@ -5,7 +5,9 @@ let first = 10
 
 let second = 20
 
-fn main() {
-    let message = "Hello,\nKora!"
-    return
+class Main {
+    fn main() {
+        let message = "Hello,\nKora!"
+        return
+    }
 }

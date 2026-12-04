@@ -145,6 +145,7 @@ typedef struct {
     int line_had_lex_error;
 
     // Context tracking
+    int block_depth;
     int in_track;
     int main_count;
 

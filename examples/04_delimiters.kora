@@ -3,11 +3,13 @@
 ~~ Parentheses: ( )
 ~~ Braces: { }
 ~~ Brackets: [ ]
-~~ Other delimiters: , : . ;
+~~ Other delimiters: , : .
 
-fn main() {
-    let values = [1, 2, 3]
-    let item = values[0]
-    let result = call(item)
-    return
+class Main {
+    fn main() {
+        let values = [1, 2, 3]
+        let item = values[0]
+        let result = call(item)
+        return
+    }
 }

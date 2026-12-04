@@ -9,8 +9,10 @@ function process(values: [int]) -> int {
     return double_fn(values[0]) + add_one(5)
 }
 
-fn main() {
-    let nums: [int] = [10, 20, 30]
-    let total = process(nums)
-    return total
+class Main {
+    fn main() {
+        let nums: [int] = [10, 20, 30]
+        let total = process(nums)
+        return total
+    }
 }

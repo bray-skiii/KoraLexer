@@ -12,11 +12,13 @@ The lexer should skip this entire section.
 
 let after_block_comment = 20
 
-fn main() {
-    let first = 1 ~~ comment after code
-    let second = 2
+class Main {
+    fn main() {
+        let first = 1 ~~ comment after code
+        let second = 2
 
-    ~* A block comment between statements. *~
+        ~* A block comment between statements. *~
 
-    return
+        return
+    }
 }

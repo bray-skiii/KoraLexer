@@ -207,7 +207,8 @@ static void ast_add_child(ASTNode *parent, ASTNode *child) {
 static void emit_diagnostic(Parser *parser, SyntaxErrorCode code, int line, int col, int len,
                             const char *expected, const char *found,
                             const char *custom_msg, const char *custom_sugg, int is_lexical) {
-    if (!is_lexical && parser->panic_mode && parser->last_error_token_index == parser->current_index) {
+    int is_semantic = (code == PARSE_ERROR_MISSING_MAIN || code == PARSE_ERROR_DUPLICATE_MAIN);
+    if (!is_lexical && !is_semantic && parser->panic_mode && parser->last_error_token_index == parser->current_index) {
         return;
     }
 
@@ -366,7 +367,6 @@ static Token advance(Parser *parser) {
         parser->current_line_num = tok.line;
         parser->line_open_parens = 0;
         parser->line_open_brackets = 0;
-        parser->line_had_lex_error = 0;
     }
 
     if (tok.type == TOKEN_LEFT_PAREN) {
@@ -384,7 +384,6 @@ static Token advance(Parser *parser) {
     } else if (tok.type == TOKEN_NEWLINE) {
         parser->line_open_parens = 0;
         parser->line_open_brackets = 0;
-        parser->line_had_lex_error = 0;
     }
 
     return tok;
@@ -437,9 +436,14 @@ static void format_token_display(Token tok, char *buf, size_t size) {
 }
 
 static void skip_to_next_line(Parser *parser) {
+    Token first = raw_peek_at(parser, parser->current_index);
+    int target_line = first.line;
     while (1) {
         Token t = raw_peek_at(parser, parser->current_index);
         if (t.type == TOKEN_EOF || t.type == TOKEN_RIGHT_BRACE) {
+            break;
+        }
+        if (t.line > target_line) {
             break;
         }
         if (t.type == TOKEN_NEWLINE) {
@@ -451,7 +455,6 @@ static void skip_to_next_line(Parser *parser) {
 }
 
 static void handle_lexical_error_recovery(Parser *parser) {
-    parser->line_had_lex_error = 1;
     parser->paren_depth -= parser->line_open_parens;
     if (parser->paren_depth < 0) parser->paren_depth = 0;
     parser->bracket_depth -= parser->line_open_brackets;
@@ -459,8 +462,8 @@ static void handle_lexical_error_recovery(Parser *parser) {
     parser->line_open_parens = 0;
     parser->line_open_brackets = 0;
 
-    // Advance over TOKEN_ERROR and skip the remainder of this line
     skip_to_next_line(parser);
+    parser->line_had_lex_error = 1;
     parser->panic_mode = 0;
 }
 
@@ -625,12 +628,28 @@ static Token consume(Parser *parser, TokenType type, SyntaxErrorCode error_code,
 
     char msg[256];
     char sugg[256];
+    int err_line = current.line;
+    int err_col = current.column;
+    int err_len = current.length;
+
     if (error_code == PARSE_ERROR_MISSING_RPAREN) {
+        Token prev = previous(parser);
+        if (current.type == TOKEN_RIGHT_BRACE || current.type == TOKEN_EOF || current.line > prev.line) {
+            err_line = prev.line;
+            err_col = prev.column + prev.length;
+            err_len = 1;
+        }
         snprintf(msg, sizeof(msg), "Expected ')' after %s, found '%s'.", expected_desc, found_buf);
         snprintf(sugg, sizeof(sugg), "Add ')' to close the opening '('.");
         if (parser->paren_depth > 0) parser->paren_depth--;
         if (parser->line_open_parens > 0) parser->line_open_parens--;
     } else if (error_code == PARSE_ERROR_MISSING_RBRACKET) {
+        Token prev = previous(parser);
+        if (current.type == TOKEN_RIGHT_BRACE || current.type == TOKEN_EOF || current.line > prev.line) {
+            err_line = prev.line;
+            err_col = prev.column + prev.length;
+            err_len = 1;
+        }
         snprintf(msg, sizeof(msg), "Expected ']' after %s, found '%s'.", expected_desc, found_buf);
         snprintf(sugg, sizeof(sugg), "Add ']' to close the opening '['.");
         if (parser->bracket_depth > 0) parser->bracket_depth--;
@@ -646,11 +665,14 @@ static Token consume(Parser *parser, TokenType type, SyntaxErrorCode error_code,
         snprintf(sugg, sizeof(sugg), "%s", syntax_error_default_suggestion(error_code));
     }
 
-    emit_diagnostic(parser, error_code, current.line, current.column, current.length,
+    emit_diagnostic(parser, error_code, err_line, err_col, err_len,
                     expected_desc, found_buf, msg, sugg, 0);
 
-    // Do not swallow closing braces, newlines, or statement starters when recovering
+    // Do not swallow '=', ',', '=>', braces, newlines, or statement starters when recovering
     if (!is_at_end(parser) &&
+        current.type != TOKEN_ASSIGN &&
+        current.type != TOKEN_COMMA &&
+        current.type != TOKEN_LAMBDA_ARROW &&
         current.type != TOKEN_RIGHT_BRACE &&
         current.type != TOKEN_LEFT_BRACE &&
         current.type != TOKEN_NEWLINE &&
@@ -769,8 +791,15 @@ static int looks_like_second_statement(Parser *parser) {
 }
 
 static void finish_statement(Parser *parser, int allow_semicolon_stop) {
-    if (parser->line_had_lex_error) {
-        skip_to_next_line(parser);
+    if (parser->line_had_lex_error || parser->panic_mode) {
+        if (!allow_semicolon_stop) {
+            Token cur_raw = raw_peek_at(parser, parser->current_index);
+            Token prev = previous(parser);
+            if (cur_raw.line <= prev.line) {
+                skip_to_next_line(parser);
+            }
+            parser->panic_mode = 0;
+        }
         return;
     }
 
@@ -992,7 +1021,7 @@ static ASTNode *parse_type(Parser *parser) {
             return create_ast_node(parser, AST_ARRAY_EXPR, lbr.line, lbr.column, 2, "[]");
         }
         ASTNode *inner = parse_type(parser);
-        consume(parser, TOKEN_RIGHT_BRACKET, PARSE_ERROR_MISSING_RBRACKET, "array type");
+        consume(parser, TOKEN_RIGHT_BRACKET, PARSE_ERROR_MISSING_RBRACKET, "list type");
         ASTNode *arr_type = create_ast_node(parser, AST_ARRAY_EXPR, current.line, current.column, 2, "[]");
         ast_add_child(arr_type, inner);
         return arr_type;
@@ -1169,14 +1198,25 @@ static void parse_argument_list(Parser *parser, ASTNode *call_node) {
 
         if (parser->line_had_lex_error) return;
 
+        if (!check(parser, TOKEN_RIGHT_PAREN) && !is_at_end(parser)) {
+            Token raw_nxt = raw_peek_at(parser, parser->current_index);
+            if (raw_nxt.type == TOKEN_NEWLINE) {
+                Token after_nl = peek(parser);
+                if (after_nl.type != TOKEN_RIGHT_PAREN && after_nl.type != TOKEN_COMMA) {
+                    // Unclosed '(' at end of line; do not swallow next line's statement
+                    break;
+                }
+            }
+        }
+
         if (match(parser, TOKEN_COMMA)) {
             if (check(parser, TOKEN_RIGHT_PAREN)) {
-                // Allow or disallow trailing comma? Check double comma next iteration
                 continue;
             }
         } else if (!check(parser, TOKEN_RIGHT_PAREN) && !is_at_end(parser)) {
             Token nxt = peek(parser);
-            if (nxt.type == TOKEN_RIGHT_BRACE || is_statement_starter(nxt)) {
+            if (nxt.type == TOKEN_RIGHT_BRACE ||
+                (nxt.type == TOKEN_KEYWORD && !token_lexeme_equals(nxt, "function") && !token_lexeme_equals(nxt, "fn"))) {
                 break; // Missing ')' will be reported by caller
             }
             char fbuf[64];
@@ -1185,7 +1225,6 @@ static void parse_argument_list(Parser *parser, ASTNode *call_node) {
             snprintf(msg, sizeof(msg), "Expected ',' or ')' between arguments, found '%s'.", fbuf);
             emit_diagnostic(parser, PARSE_ERROR_MISSING_COMMA, nxt.line, nxt.column, nxt.length,
                             "','", fbuf, msg, "Add ',' between arguments.", 0);
-            // Recover to next comma or ')'
             while (!check(parser, TOKEN_COMMA) && !check(parser, TOKEN_RIGHT_PAREN) &&
                    !is_at_end(parser) && !check(parser, TOKEN_RIGHT_BRACE)) {
                 advance(parser);
@@ -1198,7 +1237,7 @@ static void parse_argument_list(Parser *parser, ASTNode *call_node) {
 }
 
 static ASTNode *parse_struct_literal(Parser *parser, Token id_tok) {
-    consume(parser, TOKEN_LEFT_BRACE, PARSE_ERROR_MISSING_BLOCK_BRACES, "'{'");
+    Token lbrace = consume(parser, TOKEN_LEFT_BRACE, PARSE_ERROR_MISSING_BLOCK_BRACES, "'{'");
     ASTNode *struct_node = create_ast_node(parser, AST_STRUCT_EXPR, id_tok.line, id_tok.column, id_tok.length, id_tok.lexeme);
 
     skip_newlines(parser);
@@ -1211,17 +1250,20 @@ static ASTNode *parse_struct_literal(Parser *parser, Token id_tok) {
             break;
         }
 
+        char fname_buf[64];
+        copy_lexeme_token(field_name, fname_buf, sizeof(fname_buf));
+
         if (match(parser, TOKEN_ASSIGN)) {
             Token eq_tok = previous(parser);
             emit_diagnostic(parser, PARSE_ERROR_UNEXPECTED_TOKEN, eq_tok.line, eq_tok.column, eq_tok.length,
-                            "':'", "=", "Struct literal fields use ':' instead of '='.",
+                            "':'", "=", "Use ':' instead of '=' in struct literal.",
                             "Replace '=' with ':' (e.g. name: value).", 0);
         } else if (!match(parser, TOKEN_COLON)) {
             Token nxt = peek(parser);
             char fbuf[64];
             format_token_display(nxt, fbuf, sizeof(fbuf));
             char msg[256];
-            snprintf(msg, sizeof(msg), "Expected ':' after field name, found '%s'.", fbuf);
+            snprintf(msg, sizeof(msg), "Expected ':' after field name '%s', found '%s'.", fname_buf, fbuf);
             emit_diagnostic(parser, PARSE_ERROR_UNEXPECTED_TOKEN, nxt.line, nxt.column, nxt.length,
                             "':'", fbuf, msg, "Insert ':' between field name and value.", 0);
             if (nxt.type == TOKEN_RIGHT_BRACE) break;
@@ -1242,6 +1284,19 @@ static ASTNode *parse_struct_literal(Parser *parser, Token id_tok) {
             ast_add_child(struct_node, field_node);
         }
 
+        Token after_val = peek(parser);
+        if (after_val.type == TOKEN_NEWLINE && lbrace.line == field_name.line &&
+            parser->block_depth > 0 && peek_non_newline(parser, 0).type == TOKEN_RIGHT_BRACE &&
+            peek_non_newline(parser, 1).type == TOKEN_EOF) {
+            // '}' on next line closes the enclosing block, so this struct literal is unclosed
+            Token prev = previous(parser);
+            emit_diagnostic(parser, PARSE_ERROR_MISSING_RBRACE, prev.line, prev.column + prev.length, 1,
+                            "'}'", "end of line", "Unclosed struct literal, expected '}'.",
+                            "Add '}' to close the struct literal.", 0);
+            skip_newlines(parser);
+            return struct_node;
+        }
+
         skip_newlines(parser);
         if (match(parser, TOKEN_COMMA)) {
             skip_newlines(parser);
@@ -1252,11 +1307,12 @@ static ASTNode *parse_struct_literal(Parser *parser, Token id_tok) {
         }
         Token nxt = peek(parser);
         if (nxt.type == TOKEN_EOF) break;
-        if (nxt.type == TOKEN_IDENTIFIER && peek_at(parser, 1).type == TOKEN_COLON) {
+        if ((nxt.type == TOKEN_IDENTIFIER || nxt.type == TOKEN_KEYWORD || nxt.type == TOKEN_TYPE) &&
+            (peek_at(parser, 1).type == TOKEN_COLON || peek_at(parser, 1).type == TOKEN_ASSIGN)) {
             char fbuf[64];
             format_token_display(nxt, fbuf, sizeof(fbuf));
             char msg[256];
-            snprintf(msg, sizeof(msg), "Expected ',' between struct fields before '%s'.", fbuf);
+            snprintf(msg, sizeof(msg), "Expected ',' between fields before '%s'.", fbuf);
             emit_diagnostic(parser, PARSE_ERROR_MISSING_COMMA, nxt.line, nxt.column, nxt.length,
                             "','", fbuf, msg, "Add ',' to separate struct fields.", 0);
             continue;
@@ -1266,8 +1322,9 @@ static ASTNode *parse_struct_literal(Parser *parser, Token id_tok) {
 
     skip_newlines(parser);
     if (is_at_end(parser)) {
-        emit_diagnostic(parser, PARSE_ERROR_UNEXPECTED_EOF_IN_BLOCK, id_tok.line, id_tok.column, id_tok.length,
-                        "'}'", "EOF", "Unclosed struct literal; expected '}'.",
+        Token last = previous(parser);
+        emit_diagnostic(parser, PARSE_ERROR_MISSING_RBRACE, last.line, last.column + last.length, 1,
+                        "'}'", "EOF", "Unclosed struct literal, expected '}'.",
                         "Add '}' to close the struct literal.", 0);
     } else {
         consume(parser, TOKEN_RIGHT_BRACE, PARSE_ERROR_MISSING_RBRACE, "struct literal");
@@ -1529,42 +1586,51 @@ static ASTNode *parse_prefix(Parser *parser) {
             format_token_display(nxt, fbuf, sizeof(fbuf));
             emit_diagnostic(parser, PARSE_ERROR_UNEXPECTED_TOKEN, nxt.line, nxt.column, nxt.length,
                             "'('", fbuf, "Expected '(' after 'if'.",
-                            "Enclose the condition in parentheses: if (cond) expr else expr.", 0);
+                            "Wrap the condition in parentheses: if (condition) expr else expr.", 0);
             return NULL;
         }
         ASTNode *cond = parse_expression(parser, PREC_NONE);
+        if (!cond) return NULL;
         consume(parser, TOKEN_RIGHT_PAREN, PARSE_ERROR_MISSING_RPAREN, "condition expression");
 
         Token then_tok = peek(parser);
         if (then_tok.type == TOKEN_KEYWORD && token_lexeme_equals(then_tok, "else")) {
             emit_diagnostic(parser, PARSE_ERROR_EXPECTED_EXPRESSION, then_tok.line, then_tok.column, then_tok.length,
                             "then-expression", "else",
-                            "Missing value before 'else' in inline 'if' expression.",
+                            "Missing value before 'else'.",
                             "Provide an expression between ')' and 'else'.", 0);
             return NULL;
         }
         ASTNode *then_branch = parse_expression(parser, PREC_NONE);
+        if (!then_branch) return NULL;
 
         Token else_tok = peek(parser);
         if (!(else_tok.type == TOKEN_KEYWORD && token_lexeme_equals(else_tok, "else"))) {
             char fbuf[64];
             format_token_display(else_tok, fbuf, sizeof(fbuf));
-            char msg[256];
-            snprintf(msg, sizeof(msg), "Expected 'else' in inline 'if' expression, found '%s'.", fbuf);
             emit_diagnostic(parser, PARSE_ERROR_UNEXPECTED_TOKEN, else_tok.line, else_tok.column, else_tok.length,
-                            "'else'", fbuf, msg,
-                            "Inline 'if' expressions require an 'else' branch: if (cond) a else b.", 0);
+                            "'else'", fbuf, "Inline 'if' requires an 'else' branch.",
+                            "Add 'else <value>' after the then-expression.", 0);
             return NULL;
         }
         advance(parser); // consume 'else'
 
         ASTNode *else_branch = parse_expression(parser, PREC_NONE);
+        if (!else_branch) return NULL;
 
         ASTNode *if_node = create_ast_node(parser, AST_IF_EXPR, if_tok.line, if_tok.column, if_tok.length, "if_expr");
         ast_add_child(if_node, cond);
         ast_add_child(if_node, then_branch);
         ast_add_child(if_node, else_branch);
         return if_node;
+    }
+
+    // Missing left stage before '|>'
+    if (current.type == TOKEN_PIPELINE) {
+        emit_diagnostic(parser, PARSE_ERROR_EXPECTED_EXPRESSION, current.line, current.column, current.length,
+                        "left stage", "|>", "Missing left stage before '|>'.",
+                        "Provide an expression before '|>'.", 0);
+        return NULL;
     }
 
     // Identifier or Struct Literal
@@ -1602,9 +1668,16 @@ static ASTNode *parse_infix(Parser *parser, ASTNode *left, Precedence prec) {
             advance(parser);
         } else if (field.type == TOKEN_DOT) {
             emit_diagnostic(parser, PARSE_ERROR_EXPECTED_IDENTIFIER, field.line, field.column, field.length,
-                            "member name", "..", "Unexpected '.' after '.' (double dot).",
-                            "Remove the extra '.' and provide a member name.", 0);
-            advance(parser);
+                            "member name", "..", "Extra '.' (double dot).",
+                            "Remove the extra '.' and keep a single '.'.", 0);
+            advance(parser); // consume extra '.'
+            Token after_dot = peek(parser);
+            if (after_dot.type == TOKEN_IDENTIFIER || after_dot.type == TOKEN_KEYWORD || after_dot.type == TOKEN_TYPE) {
+                field = advance(parser);
+                ASTNode *member = create_ast_node(parser, AST_MEMBER_EXPR, op.line, op.column, op.length, field.lexeme);
+                ast_add_child(member, left);
+                return member;
+            }
             return left;
         } else {
             char fbuf[64];
@@ -1614,6 +1687,7 @@ static ASTNode *parse_infix(Parser *parser, ASTNode *left, Precedence prec) {
             emit_diagnostic(parser, PARSE_ERROR_EXPECTED_IDENTIFIER, field.line, field.column, field.length,
                             "member name", fbuf, msg,
                             "Provide a valid field or method name after '.'.", 0);
+            skip_to_next_line(parser);
             return left;
         }
         ASTNode *member = create_ast_node(parser, AST_MEMBER_EXPR, op.line, op.column, op.length, field.lexeme);
@@ -1631,6 +1705,11 @@ static ASTNode *parse_infix(Parser *parser, ASTNode *left, Precedence prec) {
             return create_ast_node(parser, AST_INDEX_EXPR, op.line, op.column, op.length, "[]");
         }
         ASTNode *index = parse_expression(parser, PREC_NONE);
+        if (!index || parser->panic_mode) {
+            if (parser->bracket_depth > 0) parser->bracket_depth--;
+            if (parser->line_open_brackets > 0) parser->line_open_brackets--;
+            return left;
+        }
         if (!parser->line_had_lex_error) {
             consume(parser, TOKEN_RIGHT_BRACKET, PARSE_ERROR_MISSING_RBRACKET, "array index");
         } else if (parser->bracket_depth > 0) {
@@ -1805,7 +1884,7 @@ static ASTNode *parse_expression(Parser *parser, Precedence precedence) {
 // Variable Declarations (with let / const multi-declaration support)
 // ---------------------------------------------------------------------------
 
-static void parse_single_declarator(Parser *parser, ASTNode *var_decl, int is_const) {
+static int parse_single_declarator(Parser *parser, ASTNode *var_decl, int is_const) {
     Token name = peek(parser);
     if (name.type != TOKEN_IDENTIFIER) {
         char fbuf[64];
@@ -1821,7 +1900,8 @@ static void parse_single_declarator(Parser *parser, ASTNode *var_decl, int is_co
             if (check(parser, TOKEN_IDENTIFIER)) {
                 name = advance(parser);
             } else {
-                return;
+                skip_to_next_line(parser);
+                return -1;
             }
         } else if (name.type == TOKEN_KEYWORD && token_lexeme_equals(name, "let")) {
             snprintf(msg, sizeof(msg), "Cannot combine 'const' and 'let'.");
@@ -1832,24 +1912,23 @@ static void parse_single_declarator(Parser *parser, ASTNode *var_decl, int is_co
             if (check(parser, TOKEN_IDENTIFIER)) {
                 name = advance(parser);
             } else {
-                return;
+                skip_to_next_line(parser);
+                return -1;
             }
         } else if (name.type == TOKEN_KEYWORD || name.type == TOKEN_TYPE) {
             snprintf(msg, sizeof(msg), "Cannot use reserved word '%s' as a variable name.", fbuf);
             snprintf(sugg, sizeof(sugg), "Choose a different identifier name.");
             emit_diagnostic(parser, PARSE_ERROR_EXPECTED_IDENTIFIER, name.line, name.column, name.length,
                             "identifier", fbuf, msg, sugg, 0);
-            advance(parser);
-            return;
+            skip_to_next_line(parser);
+            return -1;
         } else {
-            snprintf(msg, sizeof(msg), "Expected variable name, found '%s'.", fbuf);
+            snprintf(msg, sizeof(msg), "Expected variable name after '%s', found '%s'.", is_const ? "const" : "let", fbuf);
             snprintf(sugg, sizeof(sugg), "Provide a valid identifier name.");
             emit_diagnostic(parser, PARSE_ERROR_EXPECTED_IDENTIFIER, name.line, name.column, name.length,
                             "variable name", fbuf, msg, sugg, 0);
-            if (name.type != TOKEN_NEWLINE && name.type != TOKEN_EOF && name.type != TOKEN_RIGHT_BRACE) {
-                advance(parser);
-            }
-            return;
+            skip_to_next_line(parser);
+            return -1;
         }
     } else {
         advance(parser);
@@ -1896,7 +1975,7 @@ static void parse_single_declarator(Parser *parser, ASTNode *var_decl, int is_co
             ASTNode *init_val = parse_expression(parser, PREC_NONE);
             ast_add_child(id_node, init_val);
         }
-        return;
+        return 1;
     }
 
     // Optional (or mandatory for const) '= Expression'
@@ -1911,8 +1990,13 @@ static void parse_single_declarator(Parser *parser, ASTNode *var_decl, int is_co
             consume_wrong_comment_style(parser);
         } else {
             ASTNode *init_val = parse_expression(parser, PREC_NONE);
+            if (!init_val) {
+                skip_to_next_line(parser);
+                return -1;
+            }
             ast_add_child(id_node, init_val);
         }
+        return 1;
     } else if (is_const) {
         char nbuf[64], msg[256];
         copy_lexeme_token(name, nbuf, sizeof(nbuf));
@@ -1921,6 +2005,7 @@ static void parse_single_declarator(Parser *parser, ASTNode *var_decl, int is_co
                         "'=' initializer", nbuf, msg,
                         "Add '= <value>' to initialize each constant.", 0);
     }
+    return 0;
 }
 
 static ASTNode *parse_var_decl(Parser *parser, int in_for_header) {
@@ -1959,7 +2044,10 @@ static ASTNode *parse_var_decl(Parser *parser, int in_for_header) {
     ASTNode *var_decl = create_ast_node(parser, AST_VAR_DECL, first.line, first.column, first.length, first.lexeme);
 
     if (is_let || is_const || is_auto) {
-        parse_single_declarator(parser, var_decl, is_const);
+        int had_init = parse_single_declarator(parser, var_decl, is_const);
+        if (had_init < 0) {
+            return var_decl;
+        }
 
         while (!parser->line_had_lex_error && match(parser, TOKEN_COMMA)) {
             Token after_comma = peek(parser);
@@ -1971,11 +2059,14 @@ static ASTNode *parse_var_decl(Parser *parser, int in_for_header) {
                                 "Add another variable name after ',' or remove the trailing ','.", 0);
                 break;
             }
-            parse_single_declarator(parser, var_decl, is_const);
+            had_init = parse_single_declarator(parser, var_decl, is_const);
+            if (had_init < 0) {
+                return var_decl;
+            }
         }
 
-        // Check for missing comma or missing '=' (e.g. `let a b` or `let a 42`)
-        if (!parser->line_had_lex_error && !in_for_header) {
+        // Check for missing comma or missing '=' when no initializer was given
+        if (!parser->line_had_lex_error && !in_for_header && !had_init) {
             Token nxt = peek(parser);
             if (nxt.type == TOKEN_IDENTIFIER) {
                 char nbuf[64], msg[256];
@@ -2059,7 +2150,7 @@ static ASTNode *parse_struct_decl(Parser *parser) {
         return NULL;
     }
 
-    Token lbrace = advance(parser);
+    advance(parser); // '{'
     ASTNode *struct_node = create_ast_node(parser, AST_STRUCT_DECL, struct_tok.line, struct_tok.column, struct_tok.length, name.lexeme);
 
     skip_newlines(parser);
@@ -2096,12 +2187,15 @@ static ASTNode *parse_struct_decl(Parser *parser) {
             break;
         }
 
+        char fbuf_name[64];
+        copy_lexeme_token(field_name, fbuf_name, sizeof(fbuf_name));
+
         if (!match(parser, TOKEN_COLON)) {
             Token nxt = peek(parser);
             char fbuf[64];
             format_token_display(nxt, fbuf, sizeof(fbuf));
             char msg[256];
-            snprintf(msg, sizeof(msg), "Expected ':' after struct field name, found '%s'.", fbuf);
+            snprintf(msg, sizeof(msg), "Expected ':' after field name '%s', found '%s'.", fbuf_name, fbuf);
             emit_diagnostic(parser, PARSE_ERROR_UNEXPECTED_TOKEN, nxt.line, nxt.column, nxt.length,
                             "':'", fbuf, msg, "Add ':' between field name and type.", 0);
         }
@@ -2165,9 +2259,11 @@ static ASTNode *parse_struct_decl(Parser *parser) {
 
     skip_newlines(parser);
     if (is_at_end(parser)) {
-        char msg[256];
-        snprintf(msg, sizeof(msg), "Unexpected end of file inside struct opened on line %d.", lbrace.line);
-        emit_diagnostic(parser, PARSE_ERROR_UNEXPECTED_EOF_IN_BLOCK, lbrace.line, lbrace.column, 1,
+        Token last = previous(parser);
+        char sname[64], msg[256];
+        copy_lexeme_token(name, sname, sizeof(sname));
+        snprintf(msg, sizeof(msg), "Expected '}' to close struct '%s'.", sname);
+        emit_diagnostic(parser, PARSE_ERROR_MISSING_RBRACE, last.line, last.column + last.length, 1,
                         "'}'", "EOF", msg, "Add '}' to close the struct declaration.", 0);
     } else {
         consume(parser, TOKEN_RIGHT_BRACE, PARSE_ERROR_MISSING_RBRACE, "struct declaration body");
@@ -2921,6 +3017,7 @@ static ASTNode *parse_block(Parser *parser, const char *context_name, int is_tra
 
     int prev_track = parser->in_track;
     if (is_track_body) parser->in_track = 1;
+    parser->block_depth++;
 
     while (!check(parser, TOKEN_RIGHT_BRACE) && !is_at_end(parser)) {
         skip_newlines(parser);
@@ -2938,6 +3035,7 @@ static ASTNode *parse_block(Parser *parser, const char *context_name, int is_tra
         }
     }
 
+    parser->block_depth--;
     parser->in_track = prev_track;
 
     if (is_at_end(parser)) {
@@ -2960,6 +3058,8 @@ static ASTNode *parse_block(Parser *parser, const char *context_name, int is_tra
 
 static ASTNode *parse_statement(Parser *parser, int allow_for_header) {
     (void)allow_for_header;
+    parser->line_had_lex_error = 0;
+    parser->panic_mode = 0;
     skip_newlines(parser);
     Token current = peek(parser);
 
@@ -3232,10 +3332,17 @@ int parser_feed_source(Parser *parser, const char *source) {
         if (tok.type == TOKEN_ERROR) {
             char lexeme_buf[64];
             copy_lexeme_token(tok, lexeme_buf, sizeof(lexeme_buf));
-            emit_diagnostic(parser, PARSE_ERROR_LEXICAL, tok.line, tok.column, tok.length,
-                            "valid token", lexeme_buf,
-                            lexical_error_message(tok.error_code),
-                            lexical_error_suggestion(tok.error_code), 1);
+            if (tok.error_code == LEX_ERROR_UNEXPECTED_CHARACTER && tok.length == 1 && tok.lexeme && tok.lexeme[0] == '~') {
+                emit_diagnostic(parser, PARSE_ERROR_LEXICAL, tok.line, tok.column, tok.length,
+                                "valid token", "~",
+                                "Invalid '~'.",
+                                "Use '~~' for a line comment or '~* ... *~' for a block comment.", 1);
+            } else {
+                emit_diagnostic(parser, PARSE_ERROR_LEXICAL, tok.line, tok.column, tok.length,
+                                "valid token", lexeme_buf,
+                                lexical_error_message(tok.error_code),
+                                lexical_error_suggestion(tok.error_code), 1);
+            }
         }
 
         if (parser->token_count >= parser->token_capacity) {

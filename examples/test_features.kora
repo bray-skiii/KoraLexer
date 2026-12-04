@@ -1,5 +1,7 @@
-fn main() {
-    int a
-    int b
-    int sum = a+++b
+class Main {
+    fn main() {
+        int a
+        int b
+        int sum = a+++b
+    }
 }
