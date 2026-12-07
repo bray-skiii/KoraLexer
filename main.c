@@ -162,10 +162,11 @@ void print_error_details(Token token) {
         lexical_error_suggestion(token.error_code));
 }
 
-// Display syntax error details
-void print_syntax_error_details(ParserDiagnostic diag) {
+// Display parser diagnostic details
+void print_parser_diagnostic_details(ParserDiagnostic diag) {
     if (diag.is_lexical) {
-        printf(RED "\n  LEXICAL ERROR\n" RESET);
+        printf(RED "\n  LEXICAL ERROR [%s]\n" RESET,
+               diag.code_str ? diag.code_str : "LEXICAL");
     } else {
         printf(RED "\n  SYNTAX ERROR [%s]\n" RESET, diag.code_str ? diag.code_str : "SYNTAX");
     }
@@ -218,7 +219,7 @@ int run_syntax_analysis(const char *filename, const char *source) {
     if (parser.diagnostic_count > 0) {
         printf(RED "Parser reported %d diagnostic(s):\n" RESET, parser.diagnostic_count);
         for (int i = 0; i < parser.diagnostic_count; i++) {
-            print_syntax_error_details(parser.diagnostics[i]);
+            print_parser_diagnostic_details(parser.diagnostics[i]);
         }
     }
     for (size_t i = 0; i < semantic_result.diagnostic_count; i++) {
