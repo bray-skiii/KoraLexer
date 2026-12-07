@@ -35,27 +35,34 @@ typedef struct {
     int lexical_error_count;
 } TokenList;
 
-// Syntax diagnostic record returned to caller / UI
+typedef enum {
+    DIAGNOSTIC_LEXICAL = 1,
+    DIAGNOSTIC_SYNTAX = 2,
+    DIAGNOSTIC_SEMANTIC = 3
+} DiagnosticCategory;
+
+// Unified lexical, syntax, and semantic diagnostic record.
 typedef struct {
-    char code[32];              // e.g. "SYN001", "LEX001"
-    char message[256];          // e.g. "Expected ';' after statement, found 'let'."
-    char suggestion[256];       // e.g. "Add ';' at the end of line 4."
-    char expected[64];          // e.g. "';'"
-    char found[64];             // e.g. "'let'"
-    int line;                   // 1-based line number
-    int column;                 // 1-based column number
-    int length;                 // Span length
-    int is_lexical;             // 1 if lexical error forwarded, 0 if syntax error
-} SyntaxDiagnostic;
+    char code[32];
+    char message[256];
+    char suggestion[256];
+    char expected[64];
+    char found[64];
+    int line;
+    int column;
+    int length;
+    int category;
+} ApiDiagnostic;
 
 typedef struct {
     int is_valid;               // 1 if zero errors (both lexical & syntax), 0 otherwise
-    SyntaxDiagnostic *diagnostics;
+    ApiDiagnostic *diagnostics;
     int diagnostic_count;
     int capacity;
     int syntax_error_count;
     int lexical_error_count;
     int ast_node_count;
+    int semantic_error_count;
 } ParseResult;
 
 // Public Flat C API

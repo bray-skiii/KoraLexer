@@ -40,8 +40,6 @@ const char *syntax_error_code_string(SyntaxErrorCode code) {
         case PARSE_ERROR_MISSING_COMMA: return "SYN021";
         case PARSE_ERROR_INVALID_TRY_CATCH: return "SYN022";
         case PARSE_ERROR_INVALID_MUSIC_CONTEXT: return "SYN023";
-        case PARSE_ERROR_MISSING_MAIN: return "SEM001";
-        case PARSE_ERROR_DUPLICATE_MAIN: return "SEM002";
         case PARSE_ERROR_LEXICAL: return "LEX001";
         default: return "SYN999";
     }
@@ -95,10 +93,6 @@ const char *syntax_error_message_template(SyntaxErrorCode code) {
             return "Malformed try/catch statement near '%s'.";
         case PARSE_ERROR_INVALID_MUSIC_CONTEXT:
             return "Invalid music construct near '%s'.";
-        case PARSE_ERROR_MISSING_MAIN:
-            return "Missing entry point.";
-        case PARSE_ERROR_DUPLICATE_MAIN:
-            return "Duplicate 'class Main' entry point.";
         case PARSE_ERROR_LEXICAL:
             return "%s";
         default:
@@ -154,10 +148,6 @@ const char *syntax_error_default_suggestion(SyntaxErrorCode code) {
             return "Use the form: try { ... } catch (err) { ... }.";
         case PARSE_ERROR_INVALID_MUSIC_CONTEXT:
             return "Check the music directive placement and syntax.";
-        case PARSE_ERROR_MISSING_MAIN:
-            return "Declare exactly one class Main.";
-        case PARSE_ERROR_DUPLICATE_MAIN:
-            return "Keep exactly one class Main.";
         case PARSE_ERROR_LEXICAL:
             return "Correct the lexical error as suggested.";
         default:
@@ -207,8 +197,7 @@ static void ast_add_child(ASTNode *parent, ASTNode *child) {
 static void emit_diagnostic(Parser *parser, SyntaxErrorCode code, int line, int col, int len,
                             const char *expected, const char *found,
                             const char *custom_msg, const char *custom_sugg, int is_lexical) {
-    int is_semantic = (code == PARSE_ERROR_MISSING_MAIN || code == PARSE_ERROR_DUPLICATE_MAIN);
-    if (!is_lexical && !is_semantic && parser->panic_mode && parser->last_error_token_index == parser->current_index) {
+    if (!is_lexical && parser->panic_mode && parser->last_error_token_index == parser->current_index) {
         return;
     }
 
@@ -2482,15 +2471,6 @@ static ASTNode *parse_class_decl(Parser *parser) {
         }
     } else {
         advance(parser);
-        if (token_lexeme_equals(name, "Main")) {
-            parser->main_count++;
-            if (parser->main_count > 1) {
-                emit_diagnostic(parser, PARSE_ERROR_DUPLICATE_MAIN, name.line, name.column, name.length,
-                                "unique Main", "Main",
-                                "Duplicate 'class Main' entry point.",
-                                "Keep exactly one class Main.", 0);
-            }
-        }
     }
 
     ASTNode *class_node = create_ast_node(parser, AST_CLASS_DECL, class_tok.line, class_tok.column, class_tok.length, name.lexeme);
@@ -3361,7 +3341,6 @@ int parser_feed_source(Parser *parser, const char *source) {
 
 ASTNode *parser_parse_program(Parser *parser) {
     ASTNode *program = create_ast_node(parser, AST_PROGRAM, 1, 1, 0, "program");
-    parser->main_count = 0;
 
     while (!is_at_end(parser)) {
         skip_newlines(parser);
@@ -3377,14 +3356,6 @@ ASTNode *parser_parse_program(Parser *parser) {
         if (parser->current_index == before_index && !is_at_end(parser)) {
             advance(parser);
         }
-    }
-
-    // Enforce mandatory `class Main` entry point
-    if (parser->main_count == 0) {
-        emit_diagnostic(parser, PARSE_ERROR_MISSING_MAIN, 1, 1, 1,
-                        "class Main", "EOF",
-                        "Missing entry point.",
-                        "Declare exactly one class Main.", 0);
     }
 
     return program;

@@ -46,16 +46,29 @@ static void assert_single_error(const char *name, const char *src, const char *e
     ParseResult res;
     parse_source(src, &res);
 
-    int ok = (res.is_valid == 0 && res.diagnostic_count == 1 &&
+    int expected_category = DIAGNOSTIC_SYNTAX;
+    if (strncmp(expected_code, "LEX", 3) == 0) {
+        expected_category = DIAGNOSTIC_LEXICAL;
+    } else if (strncmp(expected_code, "SEM", 3) == 0) {
+        expected_category = DIAGNOSTIC_SEMANTIC;
+    }
+
+    int has_diagnostics = res.diagnostic_count == 0 || res.diagnostics != NULL;
+    int ok = (has_diagnostics && res.is_valid == 0 &&
+              res.diagnostic_count == 1 &&
               strcmp(res.diagnostics[0].code, expected_code) == 0 &&
+              res.diagnostics[0].category == expected_category &&
               res.diagnostics[0].line == expected_line &&
               (expected_col <= 0 || res.diagnostics[0].column == expected_col));
 
     char detail[256];
-    if (res.diagnostic_count > 0) {
-        snprintf(detail, sizeof(detail), "count=%d got L%d:C%d [%s] %s",
+    if (res.diagnostic_count > 0 && res.diagnostics) {
+        snprintf(detail, sizeof(detail), "count=%d got L%d:C%d [%.31s] %.160s",
                  res.diagnostic_count, res.diagnostics[0].line, res.diagnostics[0].column,
                  res.diagnostics[0].code, res.diagnostics[0].message);
+    } else if (res.diagnostic_count > 0) {
+        snprintf(detail, sizeof(detail), "count=%d but diagnostics is NULL",
+                 res.diagnostic_count);
     } else {
         snprintf(detail, sizeof(detail), "count=0 (expected %s at L%d:C%d)",
                  expected_code, expected_line, expected_col);
@@ -70,12 +83,16 @@ static void assert_valid_program(const char *name, const char *src) {
     char detail[128];
     if (res.diagnostic_count == 0) {
         snprintf(detail, sizeof(detail), "0 errors, AST nodes: %d", res.ast_node_count);
-    } else {
-        snprintf(detail, sizeof(detail), "%d error(s): L%d:C%d [%s] %s",
+    } else if (res.diagnostics) {
+        snprintf(detail, sizeof(detail), "%d error(s): L%d:C%d [%.31s] %.48s",
                  res.diagnostic_count, res.diagnostics[0].line, res.diagnostics[0].column,
                  res.diagnostics[0].code, res.diagnostics[0].message);
+    } else {
+        snprintf(detail, sizeof(detail), "%d error(s), diagnostics is NULL",
+                 res.diagnostic_count);
     }
-    assert_true(res.is_valid == 1 && res.diagnostic_count == 0, name, detail);
+    assert_true(res.is_valid == 1 && res.diagnostic_count == 0 &&
+                (res.diagnostic_count == 0 || res.diagnostics != NULL), name, detail);
     free_parse_result(&res);
 }
 
@@ -188,7 +205,7 @@ static void test_individual_regressions(void) {
 
     // Section C: Mandatory class Main
     assert_single_error("C1 missing Main", "let a = 12\n", "SEM001", 1, 1);
-    assert_single_error("C2 duplicate Main", "class Main {\n}\nclass Main {\n}\n", "SEM002", 3, 7);
+    assert_single_error("C2 duplicate Main", "class Main {\n}\nclass Main {\n}\n", "SEM002", 3, 1);
     assert_single_error("C3 Main with syntax err (no SEM001)", "class Main {\nlet a = \n}\n", "SYN017", 2, 7);
 
     // C4: Missing Main EVEN WHEN syntax errors are present
@@ -196,11 +213,23 @@ static void test_individual_regressions(void) {
         ParseResult res;
         parse_source("let = 5\n", &res);
         int has_syn007 = 0, has_sem001 = 0;
-        for (int i = 0; i < res.diagnostic_count; i++) {
+        for (int i = 0; res.diagnostics && i < res.diagnostic_count; i++) {
             if (strcmp(res.diagnostics[i].code, "SYN007") == 0) has_syn007 = 1;
             if (strcmp(res.diagnostics[i].code, "SEM001") == 0) has_sem001 = 1;
         }
-        assert_true(res.diagnostic_count == 2 && has_syn007 && has_sem001,
+        int categories_ok = 0;
+        if (res.diagnostic_count == 2 && res.diagnostics) {
+            for (int i = 0; i < res.diagnostic_count; i++) {
+                if ((strcmp(res.diagnostics[i].code, "SYN007") == 0 &&
+                     res.diagnostics[i].category == DIAGNOSTIC_SYNTAX) ||
+                    (strcmp(res.diagnostics[i].code, "SEM001") == 0 &&
+                     res.diagnostics[i].category == DIAGNOSTIC_SEMANTIC)) {
+                    categories_ok++;
+                }
+            }
+        }
+        assert_true(res.diagnostic_count == 2 && has_syn007 && has_sem001 &&
+                    categories_ok == 2,
                     "C4 missing Main + syntax error", "Reports both SYN007 and SEM001");
         free_parse_result(&res);
     }
@@ -255,7 +284,7 @@ static void test_api_and_no_semicolons(void) {
 
     int has_semi_err = 0;
     int suggests_semi = 0;
-    for (int i = 0; i < res.diagnostic_count; i++) {
+    for (int i = 0; res.diagnostics && i < res.diagnostic_count; i++) {
         if (strcmp(res.diagnostics[i].code, "SYN019") == 0) has_semi_err = 1;
         if (strstr(res.diagnostics[i].suggestion, "Add ';'") != NULL) suggests_semi = 1;
     }
@@ -267,6 +296,119 @@ static void test_api_and_no_semicolons(void) {
     assert_true(tlist.count > 0 && tlist.lexical_error_count == 0, "lex_source()", "Populated token list");
     free_token_list(&tlist);
     assert_true(tlist.count == 0, "free_token_list()", "Reset count to 0 after free");
+}
+
+static const ApiDiagnostic *find_diagnostic(const ParseResult *result, const char *code) {
+    if (!result || !result->diagnostics) return NULL;
+    for (int i = 0; i < result->diagnostic_count; i++) {
+        if (strcmp(result->diagnostics[i].code, code) == 0) {
+            return &result->diagnostics[i];
+        }
+    }
+    return NULL;
+}
+
+static void test_unified_diagnostic_api(void) {
+    printf(WHITE "\n--- Test Group 6: Unified Diagnostic API ---\n" RESET);
+
+    ParseResult res;
+    parse_source("track outside {}\nsynch outside\n", &res);
+    const ApiDiagnostic *sem001 = find_diagnostic(&res, "SEM001");
+    const ApiDiagnostic *sem003 = find_diagnostic(&res, "SEM003");
+    const ApiDiagnostic *sem004 = find_diagnostic(&res, "SEM004");
+    assert_true(res.diagnostic_count == 3 && res.semantic_error_count == 3 &&
+                res.syntax_error_count == 0 && res.lexical_error_count == 0 &&
+                sem001 && sem001->category == DIAGNOSTIC_SEMANTIC &&
+                sem003 && sem003->category == DIAGNOSTIC_SEMANTIC &&
+                sem004 && sem004->category == DIAGNOSTIC_SEMANTIC,
+                "SEM001/SEM003/SEM004 API categories",
+                "All semantic diagnostics have semantic category/count");
+    assert_true(sem001 && sem003 && sem004 &&
+                sem001->expected[0] == '\0' && sem001->found[0] == '\0' &&
+                sem003->expected[0] == '\0' && sem003->found[0] == '\0' &&
+                sem004->expected[0] == '\0' && sem004->found[0] == '\0',
+                "Semantic expected/found fields are empty",
+                "Not applicable fields remain empty");
+    free_parse_result(&res);
+    assert_true(res.diagnostics == NULL && res.diagnostic_count == 0 &&
+                res.capacity == 0 && res.is_valid == 0 &&
+                res.syntax_error_count == 0 && res.lexical_error_count == 0 &&
+                res.ast_node_count == 0 &&
+                res.semantic_error_count == 0,
+                "free_parse_result() releases unified diagnostics",
+                "Pointer and category counts reset");
+    free_parse_result(&res);
+
+    parse_source("class Main {}\nclass Main {}\n", &res);
+    assert_true(res.diagnostic_count == 1 && res.semantic_error_count == 1 &&
+                res.syntax_error_count == 0 && res.lexical_error_count == 0 &&
+                find_diagnostic(&res, "SEM002") &&
+                find_diagnostic(&res, "SEM002")->category == DIAGNOSTIC_SEMANTIC,
+                "SEM002 has one semantic diagnostic",
+                "No legacy parser duplicate");
+    free_parse_result(&res);
+
+    parse_source("function f() {\nclass Main {}\n}\n", &res);
+    assert_true(res.diagnostic_count == 1 && res.semantic_error_count == 1 &&
+                find_diagnostic(&res, "SEM001") &&
+                !find_diagnostic(&res, "SEM002"),
+                "Nested Main does not count globally",
+                "Reports SEM001 without SEM002");
+    free_parse_result(&res);
+
+    parse_source("class Main {}\nfunction f() {\nclass Main {}\n}\n", &res);
+    assert_true(res.diagnostic_count == 0 && res.is_valid == 1,
+                "Nested Main does not duplicate global Main",
+                "No SEM002");
+    free_parse_result(&res);
+
+    parse_source("class Main {\ntrack outer {\ntrack inner {}\n}\n}\n", &res);
+    assert_true(res.diagnostic_count == 1 && res.syntax_error_count == 1 &&
+                res.semantic_error_count == 0 &&
+                find_diagnostic(&res, "SYN023") &&
+                find_diagnostic(&res, "SYN023")->category == DIAGNOSTIC_SYNTAX &&
+                !find_diagnostic(&res, "SEM003"),
+                "Nested track uses SYN023 only",
+                "No duplicate SEM003");
+    free_parse_result(&res);
+
+    parse_source("class Main {\ntrack melody {\nsynch melody\n}\n}\n", &res);
+    assert_true(res.diagnostic_count == 1 && res.syntax_error_count == 1 &&
+                res.semantic_error_count == 0 &&
+                find_diagnostic(&res, "SYN023") &&
+                !find_diagnostic(&res, "SEM004"),
+                "Synch in track uses SYN023 only",
+                "No duplicate SEM004");
+    free_parse_result(&res);
+
+    parse_source("let = 5\n~\n", &res);
+    int locations_sorted = 1;
+    if (res.diagnostic_count > 0 && !res.diagnostics) {
+        locations_sorted = 0;
+    }
+    for (int i = 1; res.diagnostics && i < res.diagnostic_count; i++) {
+        ApiDiagnostic *previous = &res.diagnostics[i - 1];
+        ApiDiagnostic *current = &res.diagnostics[i];
+        if (previous->line > current->line ||
+            (previous->line == current->line &&
+             previous->column > current->column)) {
+            locations_sorted = 0;
+        }
+    }
+    assert_true(res.diagnostic_count == 3 &&
+                res.lexical_error_count == 1 &&
+                res.syntax_error_count == 1 &&
+                res.semantic_error_count == 1 &&
+                find_diagnostic(&res, "LEX001") &&
+                find_diagnostic(&res, "LEX001")->category == DIAGNOSTIC_LEXICAL &&
+                find_diagnostic(&res, "SYN007") &&
+                find_diagnostic(&res, "SYN007")->category == DIAGNOSTIC_SYNTAX &&
+                find_diagnostic(&res, "SEM001") &&
+                find_diagnostic(&res, "SEM001")->category == DIAGNOSTIC_SEMANTIC &&
+                locations_sorted,
+                "Mixed categories are counted and location-sorted",
+                "LEX001, SYN007, SEM001 survive in unified result");
+    free_parse_result(&res);
 }
 
 int main(void) {
@@ -281,6 +423,7 @@ int main(void) {
     test_individual_regressions();
     test_combined_all_cases();
     test_api_and_no_semicolons();
+    test_unified_diagnostic_api();
 
     printf(GRAY
         "============================================================\n"

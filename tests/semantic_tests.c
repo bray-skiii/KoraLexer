@@ -32,8 +32,9 @@ static void record_check(
 }
 
 static int is_legacy_semantic_diagnostic(const ParserDiagnostic *diagnostic) {
-    return diagnostic->error_code == PARSE_ERROR_MISSING_MAIN ||
-        diagnostic->error_code == PARSE_ERROR_DUPLICATE_MAIN;
+    return diagnostic->code_str &&
+        (strcmp(diagnostic->code_str, "SEM001") == 0 ||
+         strcmp(diagnostic->code_str, "SEM002") == 0);
 }
 
 static int is_syn023_diagnostic(const ParserDiagnostic *diagnostic) {

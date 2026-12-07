@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include "lexer.h"
 #include "parser.h"
+#include "semantic.h"
 
 // Terminal colors (ANSI escape codes).
 #define RESET   "\x1b[0m"
@@ -180,6 +181,14 @@ void print_syntax_error_details(ParserDiagnostic diag) {
     printf(WHITE "  Suggestion  : " GREEN "%s\n\n" RESET, diag.suggestion);
 }
 
+static void print_semantic_error_details(const SemanticDiagnostic *diag) {
+    printf(RED "\n  SEMANTIC ERROR [%s]\n" RESET, diag->code);
+    printf(WHITE "  Description : " RED "%s\n" RESET, diag->message);
+    printf(WHITE "  Location    : Line %d, Column %d (span %d)\n" RESET,
+           diag->line, diag->column, diag->length);
+    printf(WHITE "  Suggestion  : " GREEN "%s\n\n" RESET, diag->suggestion);
+}
+
 // Execute syntax analysis on the source file
 int run_syntax_analysis(const char *filename, const char *source) {
     printf(WHITE
@@ -199,13 +208,21 @@ int run_syntax_analysis(const char *filename, const char *source) {
         return 1;
     }
 
-    parser_parse_program(&parser);
+    ASTNode *root = parser_parse_program(&parser);
+    SemanticResult semantic_result = {0};
+    int semantic_ok = semantic_analyze(root, &semantic_result);
+    if (!semantic_ok) {
+        printf(RED "Error: Semantic analysis failed.\n" RESET);
+    }
 
     if (parser.diagnostic_count > 0) {
-        printf(RED "Syntax analysis encountered %d error(s):\n" RESET, parser.diagnostic_count);
+        printf(RED "Parser reported %d diagnostic(s):\n" RESET, parser.diagnostic_count);
         for (int i = 0; i < parser.diagnostic_count; i++) {
             print_syntax_error_details(parser.diagnostics[i]);
         }
+    }
+    for (size_t i = 0; i < semantic_result.diagnostic_count; i++) {
+        print_semantic_error_details(&semantic_result.diagnostics[i]);
     }
 
     // Display summary
@@ -214,19 +231,39 @@ int run_syntax_analysis(const char *filename, const char *source) {
         RESET);
     printf(WHITE "\nSYNTAX ANALYSIS SUMMARY\n" RESET);
     printf(WHITE "Total AST nodes : " GREEN "%d\n" RESET, parser.ast_node_count);
-    printf(WHITE "Total errors    : " RED "%d\n" RESET, parser.diagnostic_count);
+    int parser_syntax_errors = 0;
+    int parser_lexical_errors = 0;
+    for (int i = 0; i < parser.diagnostic_count; i++) {
+        if (parser.diagnostics[i].is_lexical) {
+            parser_lexical_errors++;
+        } else {
+            parser_syntax_errors++;
+        }
+    }
+    size_t total_errors = (size_t)parser.diagnostic_count +
+        semantic_result.diagnostic_count;
+    printf(WHITE "Syntax errors   : " RED "%d\n" RESET, parser_syntax_errors);
+    printf(WHITE "Lexical errors  : " RED "%d\n" RESET, parser_lexical_errors);
+    printf(WHITE "Semantic errors : " RED "%zu\n" RESET,
+           semantic_result.diagnostic_count);
+    printf(WHITE "Total errors    : " RED "%zu\n" RESET, total_errors);
 
-    if (parser.diagnostic_count == 0) {
+    if (parser.diagnostic_count == 0 &&
+        semantic_result.diagnostic_count == 0 &&
+        semantic_ok) {
         printf(GREEN "Syntax analysis completed successfully: Syntax OK.\n" RESET);
     } else {
-        printf(RED "Syntax analysis completed with errors.\n" RESET);
+        printf(RED "Analysis completed with errors.\n" RESET);
     }
 
     printf(GRAY
         "============================================================\n"
         RESET);
 
-    int has_errors = parser.diagnostic_count > 0;
+    int has_errors = parser.diagnostic_count > 0 ||
+        semantic_result.diagnostic_count > 0 ||
+        !semantic_ok;
+    semantic_result_free(&semantic_result);
     parser_free(&parser);
     return has_errors ? 1 : 0;
 }
