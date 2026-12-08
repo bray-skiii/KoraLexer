@@ -4,3 +4,15 @@
 
 # Object files
 *.o
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+
+# DLL backup
+koracore.dll.backup

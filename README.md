@@ -31,13 +31,13 @@ The project features a high-performance C core engine (`koracore.dll`), an enhan
 ### 1. Build the Shared Library (`koracore.dll`)
 
 ```powershell
-gcc -Wall -Wextra -std=c11 -shared -DKORA_BUILD_DLL lexer.c parser.c api.c -o koracore.dll
+gcc -Wall -Wextra -std=c11 -shared -DKORA_BUILD_DLL lexer.c parser.c semantic.c api.c -o koracore.dll
 ```
 
 ### 2. Build the CLI Executable (`kora.exe`)
 
 ```powershell
-gcc -Wall -Wextra -std=c11 main.c lexer.c parser.c -o kora.exe
+gcc -Wall -Wextra -std=c11 main.c lexer.c parser.c semantic.c -o kora.exe
 ```
 
 ---
@@ -118,7 +118,7 @@ python app.py
 Covers 15 valid example programs (including the full language blueprint), 14 invalid programs covering all error categories, Pratt precedence rules, multiple-error panic-mode recovery, and the flat C API:
 
 ```powershell
-gcc -Wall -Wextra -std=c11 tests/parser_tests.c lexer.c parser.c api.c -o tests/parser_tests.exe
+gcc -Wall -Wextra -std=c11 tests/parser_tests.c lexer.c parser.c semantic.c api.c -o tests/parser_tests.exe
 .\tests\parser_tests.exe
 ```
 
@@ -126,14 +126,21 @@ Expected output:
 ```text
 ============================================================
 TEST SUMMARY
-Checks run    : 40
-Checks passed : 40
+Checks run    : 79
+Checks passed : 79
 Checks failed : 0
 All parser tests completed successfully!
 ============================================================
 ```
 
-### 2. Lexer Automated Tests (`tests/lexer_tests.c`)
+### 2. Semantic Analyzer Tests (`tests/semantic_tests.c`)
+
+```powershell
+gcc -Wall -Wextra -std=c11 tests/semantic_tests.c semantic.c parser.c lexer.c -o tests/semantic_tests.exe
+.\tests\semantic_tests.exe
+```
+
+### 3. Lexer Automated Tests (`tests/lexer_tests.c`)
 
 Existing lexer regression suite containing 26 test groups and 584 checks:
 

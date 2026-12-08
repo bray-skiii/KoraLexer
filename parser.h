@@ -30,8 +30,6 @@ typedef enum {
     PARSE_ERROR_MISSING_COMMA,              // SYN021: Missing comma separator
     PARSE_ERROR_INVALID_TRY_CATCH,          // SYN022: Malformed try/catch
     PARSE_ERROR_INVALID_MUSIC_CONTEXT,      // SYN023: Invalid music block/setting usage
-    PARSE_ERROR_MISSING_MAIN,               // SEM001: Missing class Main entry point
-    PARSE_ERROR_DUPLICATE_MAIN,             // SEM002: Multiple class Main declarations
     PARSE_ERROR_LEXICAL                     // LEX001: Lexical error forwarded to parser
 } SyntaxErrorCode;
 
@@ -147,7 +145,6 @@ typedef struct {
     // Context tracking
     int block_depth;
     int in_track;
-    int main_count;
 
     ASTNode *ast_head; // Linked list of all allocated AST nodes for easy free
     int ast_node_count;
