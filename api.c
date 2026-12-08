@@ -4,9 +4,27 @@
 #include "api.h"
 #include "lexer.h"
 #include "parser.h"
+#include "semantic.h"
+#include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static void sort_diagnostics_by_location(ApiDiagnostic *diagnostics, int count) {
+    for (int i = 1; i < count; i++) {
+        ApiDiagnostic item = diagnostics[i];
+        int j = i;
+        while (j > 0 &&
+               (diagnostics[j - 1].line > item.line ||
+                (diagnostics[j - 1].line == item.line &&
+                 diagnostics[j - 1].column > item.column))) {
+            diagnostics[j] = diagnostics[j - 1];
+            j--;
+        }
+        diagnostics[j] = item;
+    }
+}
 
 // Convert LexicalErrorCode to a string representation
 static const char *lexical_error_code_string(LexicalErrorCode code) {
@@ -119,47 +137,98 @@ void parse_source(const char *source, ParseResult *out) {
     if (!source) return;
 
     Parser parser;
+    SemanticResult semantic_result = {0};
     parser_init(&parser);
 
     if (!parser_feed_source(&parser, source)) {
-        parser_free(&parser);
-        return;
+        goto cleanup;
     }
 
-    parser_parse_program(&parser);
-
-    out->diagnostic_count = parser.diagnostic_count;
-    out->capacity = parser.diagnostic_count;
+    ASTNode *root = parser_parse_program(&parser);
     out->ast_node_count = parser.ast_node_count;
 
-    if (parser.diagnostic_count > 0) {
-        out->diagnostics = (SyntaxDiagnostic *)malloc(sizeof(SyntaxDiagnostic) * parser.diagnostic_count);
-        if (out->diagnostics) {
-            for (int i = 0; i < parser.diagnostic_count; i++) {
-                ParserDiagnostic *src = &parser.diagnostics[i];
-                SyntaxDiagnostic *dst = &out->diagnostics[i];
-                memset(dst, 0, sizeof(SyntaxDiagnostic));
+    if (!semantic_analyze(root, &semantic_result) ||
+        parser.diagnostic_count < 0 ||
+        (parser.diagnostic_count > 0 && !parser.diagnostics) ||
+        (semantic_result.diagnostic_count > 0 && !semantic_result.diagnostics) ||
+        semantic_result.diagnostic_count >
+            (size_t)(INT_MAX - parser.diagnostic_count)) {
+        goto cleanup;
+    }
 
-                snprintf(dst->code, sizeof(dst->code), "%s", src->code_str ? src->code_str : "SYN000");
-                snprintf(dst->message, sizeof(dst->message), "%s", src->message);
-                snprintf(dst->suggestion, sizeof(dst->suggestion), "%s", src->suggestion);
-                snprintf(dst->expected, sizeof(dst->expected), "%s", src->expected);
-                snprintf(dst->found, sizeof(dst->found), "%s", src->found);
-                dst->line = src->line;
-                dst->column = src->column;
-                dst->length = src->length;
-                dst->is_lexical = src->is_lexical;
+    int total_count = parser.diagnostic_count +
+        (int)semantic_result.diagnostic_count;
+    if ((size_t)total_count > SIZE_MAX / sizeof(ApiDiagnostic)) {
+        goto cleanup;
+    }
 
-                if (src->is_lexical) {
-                    out->lexical_error_count++;
-                } else {
-                    out->syntax_error_count++;
-                }
-            }
+    ApiDiagnostic *diagnostics = NULL;
+    if (total_count > 0) {
+        diagnostics = (ApiDiagnostic *)malloc(
+            sizeof(ApiDiagnostic) * (size_t)total_count
+        );
+        if (!diagnostics) {
+            goto cleanup;
         }
     }
 
-    out->is_valid = (parser.diagnostic_count == 0) ? 1 : 0;
+    int output_index = 0;
+    for (int i = 0; i < parser.diagnostic_count; i++) {
+        const ParserDiagnostic *src = &parser.diagnostics[i];
+        ApiDiagnostic *dst = &diagnostics[output_index++];
+        memset(dst, 0, sizeof(*dst));
+
+        snprintf(dst->code, sizeof(dst->code), "%s",
+                 src->code_str ? src->code_str : "SYN000");
+        snprintf(dst->message, sizeof(dst->message), "%s", src->message);
+        snprintf(dst->suggestion, sizeof(dst->suggestion), "%s", src->suggestion);
+        snprintf(dst->expected, sizeof(dst->expected), "%s", src->expected);
+        snprintf(dst->found, sizeof(dst->found), "%s", src->found);
+        dst->line = src->line;
+        dst->column = src->column;
+        dst->length = src->length;
+        dst->category = src->is_lexical
+            ? DIAGNOSTIC_LEXICAL
+            : DIAGNOSTIC_SYNTAX;
+    }
+
+    for (size_t i = 0; i < semantic_result.diagnostic_count; i++) {
+        const SemanticDiagnostic *src = &semantic_result.diagnostics[i];
+        ApiDiagnostic *dst = &diagnostics[output_index++];
+        memset(dst, 0, sizeof(*dst));
+
+        snprintf(dst->code, sizeof(dst->code), "%s", src->code);
+        snprintf(dst->message, sizeof(dst->message), "%s", src->message);
+        snprintf(dst->suggestion, sizeof(dst->suggestion), "%s", src->suggestion);
+        dst->line = src->line;
+        dst->column = src->column;
+        dst->length = src->length;
+        dst->category = DIAGNOSTIC_SEMANTIC;
+    }
+
+    sort_diagnostics_by_location(diagnostics, total_count);
+    out->diagnostics = diagnostics;
+    out->diagnostic_count = total_count;
+    out->capacity = total_count;
+
+    for (int i = 0; i < total_count; i++) {
+        switch (diagnostics[i].category) {
+            case DIAGNOSTIC_LEXICAL:
+                out->lexical_error_count++;
+                break;
+            case DIAGNOSTIC_SYNTAX:
+                out->syntax_error_count++;
+                break;
+            case DIAGNOSTIC_SEMANTIC:
+                out->semantic_error_count++;
+                break;
+        }
+    }
+
+    out->is_valid = total_count == 0 ? 1 : 0;
+
+cleanup:
+    semantic_result_free(&semantic_result);
     parser_free(&parser);
 }
 
@@ -176,4 +245,5 @@ void free_parse_result(ParseResult *out) {
     out->syntax_error_count = 0;
     out->lexical_error_count = 0;
     out->ast_node_count = 0;
+    out->semantic_error_count = 0;
 }
