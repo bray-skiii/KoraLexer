@@ -1,31 +1,75 @@
-Kora Language Studio - Frontend Update
+﻿Kora Language Studio - Frontend Integration Update
 
-Contents
-- app.py: complete updated frontend application
-- tests/test_gui_diagnostics.py: headless GUI tests for diagnostic navigation, filtering,
-  display cap, cursor status, lexical error details, and click-to-jump highlighting
+Overview
+This update integrates the frontend application with the unified C compiler
+diagnostic API. The GUI now displays actual lexical, syntax, and semantic
+diagnostics returned by koracore.dll.
 
-Install
-1. Back up your current app.py.
-2. Replace the project's app.py with this app.py.
-3. Copy the tests folder into the project root (merge it if it already exists).
-4. Keep koracore.dll in one of the locations already supported by app.py:
-   - beside app.py
-   - in the current working directory
-   - one directory above app.py
+Frontend Features
+- Diagnostic navigation using F8 and Shift+F8
+- Status bar showing cursor position and diagnostic count
+- Diagnostic category filtering and count badges
+- Click-to-jump diagnostic navigation
+- Diagnostic detail display and editor highlighting
+- Diagnostic display cap of 200 entries with overflow summary
+- Hover tooltips for editor diagnostics
+- Syntax highlighting for Kora keywords, strings, and comments
 
-Run the application
-    python app.py
+C API Integration
+The Python ctypes structures are synchronized with api.h.
 
-Run GUI tests (from the project root)
-    python -m unittest discover -s tests -v
+- ApiDiagnostic replaces the previous SyntaxDiagnostic structure.
+- Diagnostic categories:
+    1 = DIAGNOSTIC_LEXICAL
+    2 = DIAGNOSTIC_SYNTAX
+    3 = DIAGNOSTIC_SEMANTIC
+- ParseResult includes semantic_error_count.
+- get_diagnostics() reads actual diagnostic categories and messages
+  returned by the C API.
+- free_parse_result() is called after retrieving the diagnostics.
+- Temporary SEM-SAMPLE diagnostics and the semantic demo checkbox
+  have been removed.
 
 Requirements
-- Python
+- Python 3.10+
 - PySide6
-- The GUI tests do not call the native compiler API and do not require koracore.dll.
-  The application itself still requires a built koracore.dll to perform analysis.
+- GCC supporting C11 (MSYS2 UCRT64 / MinGW-w64 recommended)
 
-Compatibility note
-The current ctypes structures and the temporary semantic-demo checkbox/data are kept
-unchanged pending finalized C API.
+Build the Shared Library
+Run from the project root:
+
+    gcc -Wall -Wextra -std=c11 -shared -DKORA_BUILD_DLL lexer.c parser.c semantic.c api.c -o koracore.dll
+
+Run the Application
+
+    python app.py
+
+Run Python GUI Tests
+
+    python -m unittest discover -s tests -v
+
+Run C Semantic Tests
+
+    gcc -Wall -Wextra -std=c11 tests/semantic_tests.c semantic.c parser.c lexer.c -o tests/semantic_tests.exe
+
+    .\tests\semantic_tests.exe
+
+Integration Verification
+The frontend integration should be checked using these cases:
+
+- Unexpected character: lexical diagnostic
+- Missing expression: syntax diagnostic
+- Missing global Main: SEM001
+- Duplicate global Main: SEM002
+- track outside class: SEM003
+- synch outside class: SEM004
+- Mixed syntax and semantic errors: both categories displayed
+
+Notes
+- The Python GUI tests verify frontend diagnostic behavior and do not
+  independently verify the native C API.
+- The C semantic tests verify backend semantic and parser behavior.
+- Manual application testing verifies that the GUI receives and displays
+  diagnostics from the compiled native library.
+- Keep api.h and the ctypes structures in app.py synchronized when the
+  C API changes.

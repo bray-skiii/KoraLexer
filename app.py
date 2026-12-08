@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QFileDialog, QComboBox, QTableWidget, QTableWidgetItem,
     QHeaderView, QSplitter, QStackedWidget, QPlainTextEdit,
-    QListWidget, QListWidgetItem, QFrame, QTextEdit, QCheckBox
+    QListWidget, QListWidgetItem, QFrame, QTextEdit
 )
 
 # ---------------------------------------------------------------------------
@@ -42,7 +42,13 @@ class TokenList(ctypes.Structure):
         ("lexical_error_count", ctypes.c_int)
     ]
 
-class SyntaxDiagnostic(ctypes.Structure):
+# Keep these values and field layouts synchronized with api.h.
+DIAGNOSTIC_LEXICAL = 1
+DIAGNOSTIC_SYNTAX = 2
+DIAGNOSTIC_SEMANTIC = 3
+
+
+class ApiDiagnostic(ctypes.Structure):
     _fields_ = [
         ("code", ctypes.c_char * 32),
         ("message", ctypes.c_char * 256),
@@ -52,18 +58,20 @@ class SyntaxDiagnostic(ctypes.Structure):
         ("line", ctypes.c_int),
         ("column", ctypes.c_int),
         ("length", ctypes.c_int),
-        ("is_lexical", ctypes.c_int)
+        ("category", ctypes.c_int),
     ]
+
 
 class ParseResult(ctypes.Structure):
     _fields_ = [
         ("is_valid", ctypes.c_int),
-        ("diagnostics", ctypes.POINTER(SyntaxDiagnostic)),
+        ("diagnostics", ctypes.POINTER(ApiDiagnostic)),
         ("diagnostic_count", ctypes.c_int),
         ("capacity", ctypes.c_int),
         ("syntax_error_count", ctypes.c_int),
         ("lexical_error_count", ctypes.c_int),
-        ("ast_node_count", ctypes.c_int)
+        ("ast_node_count", ctypes.c_int),
+        ("semantic_error_count", ctypes.c_int),
     ]
 
 def load_koracore_dll():
@@ -103,9 +111,8 @@ except FileNotFoundError as exc:
 # ---------------------------------------------------------------------------
 # DIAGNOSTIC MODEL (GUI side)
 #
-# The screens only ever work with Diagnostic objects. Where the data comes from
-# is isolated in get_diagnostics(), so when the final C API structure is agreed
-# only that function (and the ctypes structures above) need to change.
+# The screens only work with Diagnostic objects. get_diagnostics() adapts the
+# unified ApiDiagnostic records from the C API to this GUI-side model.
 # ---------------------------------------------------------------------------
 
 CATEGORY_LEXICAL = "Lexical"
@@ -143,13 +150,7 @@ def _decode(raw) -> str:
 
 
 def get_diagnostics(source: bytes):
-    """Run the C parser and return a list of Diagnostic objects, sorted by position.
-
-    TEMPORARY: the current C API has no 'category' field, only 'is_lexical'.
-    Until the backend provides the category itself, a code starting with 'SEM'
-    is treated as Semantic here. Replace this block with the real category
-    field once api.h is finalized.
-    """
+    """Run the unified C API and convert its diagnostics into GUI models."""
     if KORA_CORE is None:
         raise RuntimeError(KORA_CORE_LOAD_ERROR or "koracore.dll is unavailable.")
 
@@ -157,49 +158,40 @@ def get_diagnostics(source: bytes):
     KORA_CORE.parse_source(source, ctypes.byref(result))
     diagnostics = []
     try:
-        for i in range(result.diagnostic_count):
+        count = int(result.diagnostic_count)
+        if count < 0:
+            raise RuntimeError(f"Compiler API returned an invalid diagnostic count: {count}.")
+        if count and not result.diagnostics:
+            raise RuntimeError("Compiler API reported diagnostics but returned a null diagnostic pointer.")
+
+        category_names = {
+            DIAGNOSTIC_LEXICAL: CATEGORY_LEXICAL,
+            DIAGNOSTIC_SYNTAX: CATEGORY_SYNTAX,
+            DIAGNOSTIC_SEMANTIC: CATEGORY_SEMANTIC,
+        }
+        for i in range(count):
             d = result.diagnostics[i]
-            code = _decode(d.code)
-            if d.is_lexical:
-                category = CATEGORY_LEXICAL
-            elif code.upper().startswith("SEM"):      # TEMPORARY, see docstring
-                category = CATEGORY_SEMANTIC
-            else:
-                category = CATEGORY_SYNTAX
+            category = category_names.get(int(d.category))
+            if category is None:
+                raise RuntimeError(
+                    f"Compiler API returned an unknown diagnostic category: {d.category}."
+                )
             diagnostics.append(Diagnostic(
                 category=category,
-                code=code,
+                code=_decode(d.code),
                 message=_decode(d.message),
                 suggestion=_decode(d.suggestion),
-                line=d.line,
-                column=d.column,
-                length=d.length,
+                line=int(d.line),
+                column=int(d.column),
+                length=int(d.length),
                 expected=_decode(d.expected),
                 found=_decode(d.found),
             ))
     finally:
         KORA_CORE.free_parse_result(ctypes.byref(result))
+
     diagnostics.sort(key=lambda diag: (diag.line, diag.column))
     return diagnostics
-
-
-def sample_semantic_diagnostics(line_count: int):
-    """TEMPORARY demo data so the Semantic display can be tested before the
-    semantic analyzer is integrated. Codes are 'SEM-SAMPLE' so they can never be
-    mistaken for real error codes."""
-    last = max(1, line_count)
-    return [
-        Diagnostic(CATEGORY_SEMANTIC, "SEM-SAMPLE",
-                   "Sample: track declarations must be direct members of a class body.",
-                   "Move the track declaration inside the class body.",
-                   min(2, last), 1, 5,
-                   expected="class member", found="track declaration"),
-        Diagnostic(CATEGORY_SEMANTIC, "SEM-SAMPLE",
-                   "Sample: synch statements must be direct members of a class body.",
-                   "Move the synch statement directly into a class body.",
-                   min(3, last), 1, 5,
-                   expected="class member", found="synch statement"),
-    ]
 
 
 def count_by_category(diagnostics):
@@ -1200,14 +1192,6 @@ class SyntaxScreen(QWidget):
             counts_layout.addWidget(badge)
         counts_layout.addStretch()
 
-        # Temporary semantic preview remains until the backend API is finalized.
-        self.chk_demo = QCheckBox("Include sample semantic errors (demo only)")
-        self.chk_demo.setStyleSheet("color: #64748b;")
-        self.chk_demo.setToolTip(
-            "Adds sample semantic diagnostics so the Semantic count and colors can be previewed."
-        )
-        self.chk_demo.toggled.connect(self.on_demo_toggled)
-        counts_layout.addWidget(self.chk_demo)
         layout.addWidget(counts_bar)
 
         splitter = QSplitter(Qt.Horizontal)
@@ -1354,10 +1338,6 @@ class SyntaxScreen(QWidget):
         )
         self.update_error_status()
 
-    def on_demo_toggled(self, _checked):
-        if self.editor.toPlainText().strip():
-            self.run_analysis()
-
     def run_analysis(self):
         if KORA_CORE is None:
             self.status_banner.setText(
@@ -1377,10 +1357,6 @@ class SyntaxScreen(QWidget):
                 "background-color: #fee2e2; color: #b91c1c; padding: 10px; font-weight: 600;"
             )
             return
-
-        if self.chk_demo.isChecked():
-            diagnostics += sample_semantic_diagnostics(self.editor.blockCount())
-            diagnostics.sort(key=lambda diagnostic: (diagnostic.line, diagnostic.column))
 
         self.show_diagnostics(diagnostics)
 
