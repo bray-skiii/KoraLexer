@@ -96,6 +96,74 @@ static void assert_valid_program(const char *name, const char *src) {
     free_parse_result(&res);
 }
 
+static void assert_keyword_typo_diagnostic(
+    const char *name,
+    const char *src,
+    const char *misspelled,
+    const char *suggested,
+    int expected_line,
+    int expected_column
+) {
+    ParseResult res;
+    parse_source(src, &res);
+
+    char expected_message[256];
+    char expected_suggestion[256];
+    snprintf(expected_message, sizeof(expected_message),
+             "Possible misspelled keyword '%s'. Did you mean '%s'?",
+             misspelled, suggested);
+    snprintf(expected_suggestion, sizeof(expected_suggestion),
+             "Replace '%s' with '%s'.", misspelled, suggested);
+
+    int ok = res.diagnostic_count == 1 && res.diagnostics &&
+        res.diagnostics[0].category == DIAGNOSTIC_SYNTAX &&
+        strcmp(res.diagnostics[0].code, "SYN024") == 0 &&
+        res.diagnostics[0].line == expected_line &&
+        res.diagnostics[0].column == expected_column &&
+        strcmp(res.diagnostics[0].message, expected_message) == 0 &&
+        strcmp(res.diagnostics[0].suggestion, expected_suggestion) == 0;
+
+    char detail[256];
+    if (res.diagnostic_count > 0 && res.diagnostics) {
+        snprintf(detail, sizeof(detail), "count=%d code=%.31s L%d:C%d",
+                 res.diagnostic_count, res.diagnostics[0].code,
+                 res.diagnostics[0].line, res.diagnostics[0].column);
+    } else {
+        snprintf(detail, sizeof(detail), "count=%d; expected one SYN024",
+                 res.diagnostic_count);
+    }
+    assert_true(ok, name, detail);
+    free_parse_result(&res);
+}
+
+static void test_variable_keyword_typos(void) {
+    printf(WHITE "\n--- Variable Declaration Keyword Typo Tests ---\n" RESET);
+
+    assert_keyword_typo_diagnostic(
+        "typo lt suggests let",
+        "class Main {\n    lt num = 5\n}\n",
+        "lt", "let", 2, 5);
+    assert_keyword_typo_diagnostic(
+        "typo cont suggests const",
+        "class Main {\n    cont MAX = 5\n}\n",
+        "cont", "const", 2, 5);
+    assert_keyword_typo_diagnostic(
+        "typo aut suggests auto",
+        "class Main {\n    aut song = value\n}\n",
+        "aut", "auto", 2, 5);
+
+    assert_valid_program(
+        "declaration and assignment identifiers avoid typo warning",
+        "class Main {\n"
+        "    let lt = 5\n"
+        "    lt = 5\n"
+        "    let className = 1\n"
+        "    let forEach = 2\n"
+        "    let sync = 3\n"
+        "    let synchronize = 4\n"
+        "}\n");
+}
+
 // ---------------------------------------------------------------------------
 // TEST 1: Valid Examples Verification
 // ---------------------------------------------------------------------------
@@ -421,6 +489,7 @@ int main(void) {
     test_valid_files();
     test_valid_language_features();
     test_individual_regressions();
+    test_variable_keyword_typos();
     test_combined_all_cases();
     test_api_and_no_semicolons();
     test_unified_diagnostic_api();

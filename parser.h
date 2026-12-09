@@ -30,7 +30,8 @@ typedef enum {
     PARSE_ERROR_MISSING_COMMA,              // SYN021: Missing comma separator
     PARSE_ERROR_INVALID_TRY_CATCH,          // SYN022: Malformed try/catch
     PARSE_ERROR_INVALID_MUSIC_CONTEXT,      // SYN023: Invalid music block/setting usage
-    PARSE_ERROR_LEXICAL                     // LEX001: Lexical error forwarded to parser
+    PARSE_ERROR_LEXICAL,                    // LEX001: Lexical error forwarded to parser
+    PARSE_ERROR_POSSIBLE_KEYWORD_TYPO       // SYN024: Possible misspelled declaration keyword
 } SyntaxErrorCode;
 
 // Pratt Precedence Levels (ordered lowest to highest)
