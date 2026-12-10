@@ -41,6 +41,7 @@ const char *syntax_error_code_string(SyntaxErrorCode code) {
         case PARSE_ERROR_INVALID_TRY_CATCH: return "SYN022";
         case PARSE_ERROR_INVALID_MUSIC_CONTEXT: return "SYN023";
         case PARSE_ERROR_LEXICAL: return "LEX001";
+        case PARSE_ERROR_POSSIBLE_KEYWORD_TYPO: return "SYN024";
         default: return "SYN999";
     }
 }
@@ -95,6 +96,8 @@ const char *syntax_error_message_template(SyntaxErrorCode code) {
             return "Invalid music construct near '%s'.";
         case PARSE_ERROR_LEXICAL:
             return "%s";
+        case PARSE_ERROR_POSSIBLE_KEYWORD_TYPO:
+            return "Possible misspelled variable-declaration keyword '%s'.";
         default:
             return "Syntax error near '%s'.";
     }
@@ -150,6 +153,8 @@ const char *syntax_error_default_suggestion(SyntaxErrorCode code) {
             return "Check the music directive placement and syntax.";
         case PARSE_ERROR_LEXICAL:
             return "Correct the lexical error as suggested.";
+        case PARSE_ERROR_POSSIBLE_KEYWORD_TYPO:
+            return "Check whether this should be 'let', 'const', or 'auto'.";
         default:
             return "Review the syntax around this location.";
     }
@@ -750,6 +755,52 @@ static int suggest_kora_unit(const char *lex, int len, const char **unit_out, co
     }
 
     return 0;
+}
+
+static int detect_variable_keyword_typo(Parser *parser) {
+    static const char *keywords[] = {"let", "const", "auto"};
+    Token current = peek(parser);
+    Token name = peek_at(parser, 1);
+    Token separator = peek_at(parser, 2);
+
+    if (current.type != TOKEN_IDENTIFIER ||
+        name.type != TOKEN_IDENTIFIER ||
+        (separator.type != TOKEN_ASSIGN && separator.type != TOKEN_COLON) ||
+        current.line != name.line ||
+        current.line != separator.line ||
+        !current.lexeme ||
+        current.length <= 0) {
+        return 0;
+    }
+
+    const char *match = NULL;
+    int match_count = 0;
+    for (size_t i = 0; i < sizeof(keywords) / sizeof(keywords[0]); i++) {
+        int distance = edit_distance_small(current.lexeme, current.length,
+                                           keywords[i], (int)strlen(keywords[i]));
+        if (distance == 1) {
+            match = keywords[i];
+            match_count++;
+        }
+    }
+    if (match_count != 1) {
+        return 0;
+    }
+
+    char misspelled[64];
+    char message[256];
+    char suggestion[256];
+    copy_lexeme_token(current, misspelled, sizeof(misspelled));
+    snprintf(message, sizeof(message),
+             "Possible misspelled keyword '%s'. Did you mean '%s'?",
+             misspelled, match);
+    snprintf(suggestion, sizeof(suggestion),
+             "Replace '%s' with '%s'.", misspelled, match);
+    emit_diagnostic(parser, PARSE_ERROR_POSSIBLE_KEYWORD_TYPO,
+                    current.line, current.column, current.length,
+                    match, misspelled, message, suggestion, 0);
+    skip_to_next_line(parser);
+    return 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -3226,6 +3277,10 @@ static ASTNode *parse_statement(Parser *parser, int allow_for_header) {
     // C-style type-first variable declaration: int x = 10
     if (current.type == TOKEN_TYPE && peek_at(parser, 1).type == TOKEN_IDENTIFIER) {
         return parse_var_decl(parser, 0);
+    }
+
+    if (detect_variable_keyword_typo(parser)) {
+        return NULL;
     }
 
     // Expression / Assignment Statement / IncDec Statement
