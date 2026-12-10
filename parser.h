@@ -92,12 +92,25 @@ typedef enum {
 
 typedef struct ASTNode ASTNode;
 
+// AST Node Flags
+#define AST_FLAG_PURE       (1 << 0)
+#define AST_FLAG_CONST      (1 << 1)
+#define AST_FLAG_AUTO       (1 << 2)
+#define AST_FLAG_TYPE_NODE  (1 << 3)
+#define AST_FLAG_NAMED_ARG  (1 << 4)
+#define AST_FLAG_RET_TYPE   (1 << 5)
+#define AST_FLAG_HAS_TYPE   (1 << 6)
+#define AST_FLAG_HAS_INIT   (1 << 7)
+
 struct ASTNode {
     ASTNodeType type;
     int line;
     int column;
     int length;
-    int is_numeric; // 1 if INT_LIT or FLOAT_LIT (for interval unit checking)
+    int name_length;      // exact identifier length when length holds keyword/op span
+    int flags;            // AST_FLAG_* bitmask
+    TokenType token_type; // underlying TokenType for literals / operators / types
+    int is_numeric;       // 1 if INT_LIT or FLOAT_LIT (for interval unit checking)
     const char *lexeme;
     ASTNode **children;
     int child_count;

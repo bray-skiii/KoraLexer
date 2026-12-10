@@ -378,23 +378,35 @@ Token read_number(Lexer *lexer) {
 
     // A decimal point belongs to a float only when
     // it is followed by at least one digit.
-    if (lexer->source[lexer->position + length] == '.' &&
-        isdigit((unsigned char)lexer->source[lexer->position + length + 1])) {
-
-        type = TOKEN_FLOAT;
-        length++;
-
-        // Read the digits after the decimal point.
-        while (isdigit((unsigned char)lexer->source[lexer->position + length])) {
+    if (lexer->source[lexer->position + length] == '.') {
+        if (isdigit((unsigned char)lexer->source[lexer->position + length + 1])) {
+            type = TOKEN_FLOAT;
             length++;
-        }
 
-        // Detect multiple decimal points followed by digits.
-        if (lexer->source[lexer->position + length] == '.' &&
-            isdigit((unsigned char)lexer->source[lexer->position + length + 1])) {
+            // Read the digits after the decimal point.
+            while (isdigit((unsigned char)lexer->source[lexer->position + length])) {
+                length++;
+            }
 
+            // Detect extra decimal points (e.g. 1.2.3, 1.5.oct, 1.5.).
+            if (lexer->source[lexer->position + length] == '.') {
+                while (isdigit((unsigned char)lexer->source[lexer->position + length]) ||
+                       lexer->source[lexer->position + length] == '.' ||
+                       is_identifier_part(lexer->source[lexer->position + length])) {
+                    length++;
+                }
+
+                return make_error_token(
+                    lexer,
+                    length,
+                    LEX_ERROR_INVALID_NUMBER
+                );
+            }
+        } else {
+            // Trailing dot or dot followed by non-digit (e.g. 5., 5.c, 1..2).
             while (isdigit((unsigned char)lexer->source[lexer->position + length]) ||
-                   lexer->source[lexer->position + length] == '.') {
+                   lexer->source[lexer->position + length] == '.' ||
+                   is_identifier_part(lexer->source[lexer->position + length])) {
                 length++;
             }
 

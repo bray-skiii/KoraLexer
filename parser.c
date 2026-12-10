@@ -160,17 +160,13 @@ const char *syntax_error_default_suggestion(SyntaxErrorCode code) {
 // ---------------------------------------------------------------------------
 
 static ASTNode *create_ast_node(Parser *parser, ASTNodeType type, int line, int col, int len, const char *lexeme) {
-    ASTNode *node = (ASTNode *)malloc(sizeof(ASTNode));
+    ASTNode *node = (ASTNode *)calloc(1, sizeof(ASTNode));
     if (!node) return NULL;
     node->type = type;
     node->line = line;
     node->column = col;
     node->length = len;
-    node->is_numeric = 0;
     node->lexeme = lexeme;
-    node->children = NULL;
-    node->child_count = 0;
-    node->child_capacity = 0;
 
     node->next = parser->ast_head;
     parser->ast_head = node;
@@ -994,7 +990,11 @@ static ASTNode *parse_type(Parser *parser) {
 
     if (current.type == TOKEN_TYPE || current.type == TOKEN_IDENTIFIER) {
         advance(parser);
-        return create_ast_node(parser, AST_LITERAL_EXPR, current.line, current.column, current.length, current.lexeme);
+        ASTNode *t = create_ast_node(parser, AST_LITERAL_EXPR, current.line, current.column, current.length, current.lexeme);
+        t->flags |= AST_FLAG_TYPE_NODE;
+        t->token_type = current.type;
+        t->name_length = current.length;
+        return t;
     }
 
     // Array type: [Type]
@@ -1012,6 +1012,7 @@ static ASTNode *parse_type(Parser *parser) {
         ASTNode *inner = parse_type(parser);
         consume(parser, TOKEN_RIGHT_BRACKET, PARSE_ERROR_MISSING_RBRACKET, "list type");
         ASTNode *arr_type = create_ast_node(parser, AST_ARRAY_EXPR, current.line, current.column, 2, "[]");
+        arr_type->flags |= AST_FLAG_TYPE_NODE;
         ast_add_child(arr_type, inner);
         return arr_type;
     }
@@ -1021,6 +1022,7 @@ static ASTNode *parse_type(Parser *parser) {
         advance(parser);
         consume(parser, TOKEN_LEFT_PAREN, PARSE_ERROR_MALFORMED_FUNCTION, "'(' in function type");
         ASTNode *fn_type = create_ast_node(parser, AST_FUNCTION_DECL, current.line, current.column, current.length, "function_type");
+        fn_type->flags |= AST_FLAG_TYPE_NODE;
         while (!check(parser, TOKEN_RIGHT_PAREN) && !is_at_end(parser) && !check(parser, TOKEN_NEWLINE)) {
             // Check for named parameter inside function type: function(x: int) -> int
             if (check(parser, TOKEN_IDENTIFIER) && peek_at(parser, 1).type == TOKEN_COLON) {
@@ -1042,7 +1044,9 @@ static ASTNode *parse_type(Parser *parser) {
         }
         consume(parser, TOKEN_RIGHT_PAREN, PARSE_ERROR_MISSING_RPAREN, "function type parameter list");
         if (match(parser, TOKEN_RETURN_ARROW)) {
-            ast_add_child(fn_type, parse_type(parser));
+            ASTNode *rt = parse_type(parser);
+            if (rt) rt->flags |= AST_FLAG_RET_TYPE;
+            ast_add_child(fn_type, rt);
         }
         return fn_type;
     }
@@ -1079,6 +1083,7 @@ static ASTNode *parse_string_literal(Parser *parser) {
         if (match(parser, TOKEN_STRING_TEXT)) {
             Token text_tok = previous(parser);
             ASTNode *part = create_ast_node(parser, AST_LITERAL_EXPR, text_tok.line, text_tok.column, text_tok.length, text_tok.lexeme);
+            part->token_type = TOKEN_STRING_TEXT;
             ast_add_child(str_node, part);
         } else if (match(parser, TOKEN_INTERPOLATION_START)) {
             Token interp_start = previous(parser);
@@ -1165,6 +1170,8 @@ static void parse_argument_list(Parser *parser, ASTNode *call_node) {
                     val = parse_expression(parser, PREC_NONE);
                 }
                 ASTNode *named_arg = create_ast_node(parser, AST_EXPR_STMT, name_tok.line, name_tok.column, name_tok.length, name_tok.lexeme);
+                named_arg->flags |= AST_FLAG_NAMED_ARG;
+                named_arg->name_length = name_tok.length;
                 ast_add_child(named_arg, val);
                 ast_add_child(call_node, named_arg);
             }
@@ -1354,6 +1361,7 @@ static ASTNode *parse_lambda(Parser *parser, Token fn_tok) {
                             "Provide a return type after '->' or remove '->'.", 0);
         } else {
             ASTNode *ret_t = parse_type(parser);
+            if (ret_t) ret_t->flags |= AST_FLAG_RET_TYPE;
             ast_add_child(lambda, ret_t);
             // If user wrote `function(x) -> x` (used -> instead of => for lambda body)
             if (!check(parser, TOKEN_LAMBDA_ARROW) && !check(parser, TOKEN_LEFT_BRACE)) {
@@ -1416,12 +1424,15 @@ static ASTNode *parse_prefix(Parser *parser) {
         Token tok = previous(parser);
         ASTNode *lit = create_ast_node(parser, AST_LITERAL_EXPR, tok.line, tok.column, tok.length, tok.lexeme);
         lit->is_numeric = 1;
+        lit->token_type = tok.type;
         return lit;
     }
 
     if (match(parser, TOKEN_BOOLEAN) || match(parser, TOKEN_CHAR) || match(parser, TOKEN_PITCH)) {
         Token tok = previous(parser);
-        return create_ast_node(parser, AST_LITERAL_EXPR, tok.line, tok.column, tok.length, tok.lexeme);
+        ASTNode *lit = create_ast_node(parser, AST_LITERAL_EXPR, tok.line, tok.column, tok.length, tok.lexeme);
+        lit->token_type = tok.type;
+        return lit;
     }
 
     // Unit without a number (e.g., let s = st)
@@ -1551,6 +1562,7 @@ static ASTNode *parse_prefix(Parser *parser) {
         }
 
         ASTNode *obj_node = create_ast_node(parser, AST_OBJECT_EXPR, new_tok.line, new_tok.column, new_tok.length, cls_tok.lexeme);
+        obj_node->name_length = cls_tok.length;
         parse_argument_list(parser, obj_node);
         if (!parser->line_had_lex_error) {
             consume(parser, TOKEN_RIGHT_PAREN, PARSE_ERROR_MISSING_RPAREN, "constructor argument list");
@@ -1664,6 +1676,7 @@ static ASTNode *parse_infix(Parser *parser, ASTNode *left, Precedence prec) {
             if (after_dot.type == TOKEN_IDENTIFIER || after_dot.type == TOKEN_KEYWORD || after_dot.type == TOKEN_TYPE) {
                 field = advance(parser);
                 ASTNode *member = create_ast_node(parser, AST_MEMBER_EXPR, op.line, op.column, op.length, field.lexeme);
+                member->name_length = field.length;
                 ast_add_child(member, left);
                 return member;
             }
@@ -1680,6 +1693,7 @@ static ASTNode *parse_infix(Parser *parser, ASTNode *left, Precedence prec) {
             return left;
         }
         ASTNode *member = create_ast_node(parser, AST_MEMBER_EXPR, op.line, op.column, op.length, field.lexeme);
+        member->name_length = field.length;
         ast_add_child(member, left);
         return member;
     }
@@ -1737,6 +1751,7 @@ static ASTNode *parse_infix(Parser *parser, ASTNode *left, Precedence prec) {
                             "end of interval", u2, msg, sugg, 0);
         }
         ASTNode *unit_node = create_ast_node(parser, AST_LITERAL_EXPR, op.line, op.column, op.length, op.lexeme);
+        unit_node->token_type = op.type;
         ast_add_child(unit_node, left);
         return unit_node;
     }
@@ -1800,7 +1815,7 @@ static ASTNode *parse_infix(Parser *parser, ASTNode *left, Precedence prec) {
 
     // Exponentiation ** (right-associative)
     if (op.type == TOKEN_POWER) {
-        ASTNode *right = parse_expression(parser, PREC_POWER);
+        ASTNode *right = parse_expression(parser, (Precedence)(PREC_POWER - 1));
         ASTNode *bin = create_ast_node(parser, AST_BINARY_EXPR, op.line, op.column, op.length, op.lexeme);
         ast_add_child(bin, left);
         ast_add_child(bin, right);
@@ -1809,7 +1824,7 @@ static ASTNode *parse_infix(Parser *parser, ASTNode *left, Precedence prec) {
 
     // Pipeline operator |>
     if (op.type == TOKEN_PIPELINE) {
-        ASTNode *right = parse_expression(parser, (Precedence)(PREC_PIPELINE + 1));
+        ASTNode *right = parse_expression(parser, PREC_PIPELINE);
         ASTNode *pipe = create_ast_node(parser, AST_PIPELINE_EXPR, op.line, op.column, op.length, op.lexeme);
         ast_add_child(pipe, left);
         ast_add_child(pipe, right);
@@ -1818,7 +1833,7 @@ static ASTNode *parse_infix(Parser *parser, ASTNode *left, Precedence prec) {
 
     // Standard left-associative binary operator
     Precedence op_prec = get_infix_precedence(op.type);
-    ASTNode *right = parse_expression(parser, (Precedence)(op_prec + 1));
+    ASTNode *right = parse_expression(parser, op_prec);
     ASTNode *bin = create_ast_node(parser, AST_BINARY_EXPR, op.line, op.column, op.length, op.lexeme);
     ast_add_child(bin, left);
     ast_add_child(bin, right);
@@ -1939,6 +1954,7 @@ static int parse_single_declarator(Parser *parser, ASTNode *var_decl, int is_con
                             "type", fbuf, msg, "Provide a valid type name after ':'.", 0);
         } else {
             ASTNode *t_node = parse_type(parser);
+            id_node->flags |= AST_FLAG_HAS_TYPE;
             ast_add_child(id_node, t_node);
         }
     } else if (peek(parser).type == TOKEN_TYPE) {
@@ -1963,6 +1979,7 @@ static int parse_single_declarator(Parser *parser, ASTNode *var_decl, int is_con
         if (!is_missing_operand_boundary(peek(parser))) {
             ASTNode *init_val = parse_expression(parser, PREC_NONE);
             ast_add_child(id_node, init_val);
+            id_node->flags |= AST_FLAG_HAS_INIT;
         }
         return 1;
     }
@@ -1984,6 +2001,7 @@ static int parse_single_declarator(Parser *parser, ASTNode *var_decl, int is_con
                 return -1;
             }
             ast_add_child(id_node, init_val);
+            id_node->flags |= AST_FLAG_HAS_INIT;
         }
         return 1;
     } else if (is_const) {
@@ -2031,10 +2049,22 @@ static ASTNode *parse_var_decl(Parser *parser, int in_for_header) {
     }
 
     ASTNode *var_decl = create_ast_node(parser, AST_VAR_DECL, first.line, first.column, first.length, first.lexeme);
+    if (is_const) var_decl->flags |= AST_FLAG_CONST;
+    if (is_auto) var_decl->flags |= AST_FLAG_AUTO;
 
     if (is_let || is_const || is_auto) {
         int had_init = parse_single_declarator(parser, var_decl, is_const);
         if (had_init < 0) {
+            return var_decl;
+        }
+
+        if (is_auto && !parser->line_had_lex_error && check(parser, TOKEN_COMMA)) {
+            Token comma_tok = peek(parser);
+            emit_diagnostic(parser, PARSE_ERROR_INVALID_DECLARATION, comma_tok.line, comma_tok.column, comma_tok.length,
+                            "end of statement", ",",
+                            "'auto' cannot be used with a comma-separated list of declarations.",
+                            "Declare each 'auto let' variable on its own line.", 0);
+            skip_to_next_line(parser);
             return var_decl;
         }
 
@@ -2141,6 +2171,7 @@ static ASTNode *parse_struct_decl(Parser *parser) {
 
     advance(parser); // '{'
     ASTNode *struct_node = create_ast_node(parser, AST_STRUCT_DECL, struct_tok.line, struct_tok.column, struct_tok.length, name.lexeme);
+    struct_node->name_length = name.length;
 
     skip_newlines(parser);
     while (!check(parser, TOKEN_RIGHT_BRACE) && !is_at_end(parser)) {
@@ -2318,7 +2349,9 @@ static void parse_param_list(Parser *parser, ASTNode *owner_node, const char *ct
 
 static ASTNode *parse_function_decl(Parser *parser) {
     Token first = advance(parser);
+    int is_pure = 0;
     if (first.type == TOKEN_KEYWORD && token_lexeme_equals(first, "pure")) {
+        is_pure = 1;
         Token fn_kw = peek(parser);
         if (!(fn_kw.type == TOKEN_KEYWORD &&
               (token_lexeme_equals(fn_kw, "function") || token_lexeme_equals(fn_kw, "fn")))) {
@@ -2369,6 +2402,8 @@ static ASTNode *parse_function_decl(Parser *parser) {
     }
 
     ASTNode *fn_node = create_ast_node(parser, AST_FUNCTION_DECL, first.line, first.column, first.length, name.lexeme);
+    fn_node->name_length = name.length;
+    if (is_pure) fn_node->flags |= AST_FLAG_PURE;
     parse_param_list(parser, fn_node, "function");
     consume(parser, TOKEN_RIGHT_PAREN, PARSE_ERROR_MISSING_RPAREN, "function parameter list");
 
@@ -2381,7 +2416,9 @@ static ASTNode *parse_function_decl(Parser *parser) {
             emit_diagnostic(parser, PARSE_ERROR_INVALID_DECLARATION, rt_tok.line, rt_tok.column, rt_tok.length,
                             "return type", fbuf, msg, "Specify a return type after '->' or remove '->'.", 0);
         } else {
-            ast_add_child(fn_node, parse_type(parser));
+            ASTNode *rt = parse_type(parser);
+            if (rt) rt->flags |= AST_FLAG_RET_TYPE;
+            ast_add_child(fn_node, rt);
         }
     } else if (peek(parser).type == TOKEN_TYPE || peek(parser).type == TOKEN_IDENTIFIER) {
         // e.g. function f(x: int) int { return x }
@@ -2439,6 +2476,7 @@ static ASTNode *parse_verse_decl(Parser *parser) {
     }
 
     ASTNode *verse_node = create_ast_node(parser, AST_VERSE_DECL, verse_tok.line, verse_tok.column, verse_tok.length, name.lexeme);
+    verse_node->name_length = name.length;
     parse_param_list(parser, verse_node, "verse");
     consume(parser, TOKEN_RIGHT_PAREN, PARSE_ERROR_MISSING_RPAREN, "verse parameter list");
 
@@ -2474,6 +2512,7 @@ static ASTNode *parse_class_decl(Parser *parser) {
     }
 
     ASTNode *class_node = create_ast_node(parser, AST_CLASS_DECL, class_tok.line, class_tok.column, class_tok.length, name.lexeme);
+    class_node->name_length = name.length;
 
     if (match(parser, TOKEN_LEFT_PAREN)) {
         parse_param_list(parser, class_node, "class");
@@ -2505,6 +2544,7 @@ static ASTNode *parse_track_decl(Parser *parser) {
     }
 
     ASTNode *track_node = create_ast_node(parser, AST_TRACK_DECL, track_tok.line, track_tok.column, track_tok.length, name.lexeme);
+    track_node->name_length = name.length;
     ASTNode *body = parse_block(parser, "track body", 1);
     ast_add_child(track_node, body);
     return track_node;
